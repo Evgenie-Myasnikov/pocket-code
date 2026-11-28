@@ -67,3 +67,10 @@
 .card-prompt footer button { display:inline-flex;align-items:center;gap:.4rem; }
 @media(pointer:coarse){ .flow-board .wb-handle { width:16px;height:16px; } .flow-board .react-flow__node.selected .wb-handle { opacity:1; } }
 @media(prefers-reduced-motion:reduce){ .flow-board .wb-handle,.flow-board .whiteboard-toolbar button { transition:none; } }
+
+.board-attachment-strip { flex:0 0 100%;min-width:0;border-top:1px solid var(--line); }
+.flow-board .wb-card-meta .board-attachment-strip .board-images { flex-wrap:nowrap;overflow-x:auto;padding:4px 8px;gap:4px; }
+.board-attachment-strip .board-image-item { width:44px;flex:none; }
+.board-attachment-strip .board-image-thumb { height:44px;min-height:44px;padding:2px;overflow:hidden; }
+.board-attachment-strip .board-image-thumb img { height:100%;width:100%; }
+.board-attachment-strip .board-image-thumb small { display:none; }

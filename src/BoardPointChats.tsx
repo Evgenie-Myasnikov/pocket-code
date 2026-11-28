@@ -6,8 +6,6 @@ import {CardActionMenu,type CardAction} from './CardActionMenu';
 import type {ChatDraft,EmbeddedChat as EmbeddedChatOptions} from './App';
 import {useCustomAccount} from './custom-account';
 import type {BoardView} from './WorkBoards';
-import {BoardImages} from './BoardImages';
-import {boardGalleryImages} from './board-image-drag';
 import {boardProvider} from './board-conversation';
 import {boardSelectionContext} from './board-selection-context';
 import {selectedWorkspace,type WorkspaceProvider} from './preferences';
@@ -78,7 +76,6 @@ export function BoardPointChats({connection,board,chats,patch,remove}:{connectio
     const cards=chat.cardIds.filter(id=>titles.has(id)),left=chat.x*view.zoom+view.x,top=chat.y*view.zoom+view.y;
     const label=chat.session?.customTitle||chat.session?.summary||(cards.length?titles.get(cards[0])!:l('Chat on the board','Чат на доске'));
     if(chat.collapsed)return <button key={chat.id} type="button" className="board-point-pin" style={{left,top}} title={label} aria-label={l('Open chat: ','Открыть чат: ')+label} onClick={()=>patch(chat.id,{collapsed:false})}><MessageSquare size={15} aria-hidden="true"/>{cards.length>0&&<span>{cards.length}</span>}</button>;
-    const images=boardGalleryImages(board.notes.filter(note=>cards.includes(note.id)));
     const pointChat:NonNullable<EmbeddedChatOptions['pointChat']>={
       model:chat.model,id:chat.id,boardId:board.id,account:chat.session?.account??chat.account??'',
       modelAction:<button type="button" className="board-point-model" aria-haspopup="menu" aria-label={l('Provider and model','Провайдер и модель')} title={[l('Provider and model','Провайдер и модель'),chat.model].filter(Boolean).join(' · ')} onClick={event=>openMenu(chat,event.currentTarget)}><SlidersHorizontal size={15}/></button>,
@@ -108,7 +105,6 @@ export function BoardPointChats({connection,board,chats,patch,remove}:{connectio
           onCreated:session=>patch(chat.id,{session:{...session,provider:session.provider||chat.provider}}),onBack:()=>patch(chat.id,{collapsed:true})}}/>
       </Suspense>
       </div>
-      {images.length>0&&<div className="board-attachment-strip"><BoardImages connection={connection} root={board.root} images={images}/></div>}
     </section>;
   })}{menu&&<CardActionMenu label={l('Provider and model','Провайдер и модель')} point={menu} items={menuItems} onClose={()=>setMenu(null)}/>}</div>;
 }

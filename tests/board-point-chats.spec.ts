@@ -17,6 +17,12 @@ async function openBoard(page:Page){
 
 test('the board has no side chat: a chat starts at a point, attaches the nearest card, collapses, survives a reload and is removed',async({page})=>{
   await openBoard(page);
+  const thumb=page.locator('.wb-card').filter({hasText:'Synthetic near card'}).locator('.board-image-thumb');
+  await expect(thumb).toBeEnabled();
+  await thumb.click();
+  await expect(page.getByRole('dialog').last()).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.board-attachment-strip')).toHaveCount(1);
   await expect(page.locator('.board-header .whiteboard-toolbar').getByRole('button',{name:'New card',exact:true})).toBeVisible();
   await expect(page.locator('.whiteboard .whiteboard-toolbar')).toHaveCount(0);
   await expect(page.locator('.board-header').getByRole('button',{name:'Chat',exact:true})).toHaveCount(0);
@@ -31,11 +37,6 @@ test('the board has no side chat: a chat starts at a point, attaches the nearest
   await expect(cards).toContainText('Synthetic near card');
   await expect(chat.getByRole('textbox').first()).toBeVisible();
   await page.screenshot({path:'.local/board-point-chat.png'});
-  const thumb=chat.locator('.board-attachment-strip .board-image-thumb');
-  await expect(thumb).toBeEnabled();
-  await thumb.click();
-  await expect(page.getByRole('dialog').last()).toBeVisible();
-  await page.keyboard.press('Escape');
   const ring=(await chat.locator('.composer-submit-usage .usage-indicator svg').boundingBox())!;
   const send=(await chat.locator('.send-button').boundingBox())!;
   expect(Math.abs(ring.x+ring.width/2-send.x-send.width/2)).toBeLessThan(1);
