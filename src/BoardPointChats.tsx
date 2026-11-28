@@ -6,6 +6,8 @@ import {CardActionMenu,type CardAction} from './CardActionMenu';
 import type {ChatDraft,EmbeddedChat as EmbeddedChatOptions} from './App';
 import {useCustomAccount} from './custom-account';
 import type {BoardView} from './WorkBoards';
+import {BoardImages} from './BoardImages';
+import {boardGalleryImages} from './board-image-drag';
 import {boardProvider} from './board-conversation';
 import {boardSelectionContext} from './board-selection-context';
 import {selectedWorkspace,type WorkspaceProvider} from './preferences';
@@ -22,11 +24,6 @@ export type PointChat={id:string;x:number;y:number;cardIds:string[];collapsed:bo
 type Executor={provider:WorkspaceProvider;account?:string;model?:string;label:string};
 /** The chat view keeps its own model list; the window drives that list instead of duplicating the provider catalogue. */
 const modelSelect=(chatId:string)=>document.querySelector<HTMLSelectElement>(`[data-point-chat="${chatId}"] .model-picker select`);
-function chooseModel(chatId:string,value:string){
-  const select=modelSelect(chatId);if(!select||![...select.options].some(option=>option.value===value))return false;
-  if(select.value!==value){Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value')!.set!.call(select,value);select.dispatchEvent(new Event('change',{bubbles:true}));}
-  return true;
-}
 const storageKey=(connection:Connection,board:Pick<BoardView,'root'|'id'>)=>'pocket.boardPointChats:'+JSON.stringify([connection.url,connection.workspaceId||'',board.root,board.id]);
 function read(key:string):PointChat[]{
   try{const value=JSON.parse(localStorage.getItem(key)||'[]');return Array.isArray(value)?value.filter(chat=>chat&&typeof chat.id==='string'&&Number.isFinite(chat.x)&&Number.isFinite(chat.y)&&Array.isArray(chat.cardIds)):[];}catch{return [];}
@@ -66,33 +63,31 @@ export function BoardPointChats({connection,board,chats,patch,remove}:{connectio
   const [confirming,setConfirming]=useState(''),[listed,setListed]=useState('');
   const [executors,setExecutors]=useState<Executor[]>([]),[menu,setMenu]=useState<{chat:PointChat;x:number;y:number;models:{value:string;label:string;current:boolean}[]}|null>(null);
   useEffect(()=>{let active=true;request<{executors?:Executor[]}>(connection,'/task-text/plan/providers').then(data=>{if(active)setExecutors((Array.isArray(data?.executors)?data.executors:[]).filter(item=>item&&typeof item.label==='string'&&typeof item.provider==='string'));}).catch(()=>{});return()=>{active=false;};},[connection.url,connection.token,connection.desktop]);
-  // A model remembered for a chat is applied once its chat view has loaded the model list.
-  const wanted=chats.filter(chat=>!chat.collapsed&&chat.model).map(chat=>chat.id+':'+chat.model+':'+chat.provider+':'+(chat.account||'')).join('|');
-  useEffect(()=>{if(!wanted)return;let tries=0;const timer=setInterval(()=>{const pending=chats.filter(chat=>!chat.collapsed&&chat.model&&!chooseModel(chat.id,chat.model));if(!pending.length||++tries>20)clearInterval(timer);},150);return()=>clearInterval(timer);},[wanted]);
   function openMenu(chat:PointChat,button:HTMLElement){
     const box=button.getBoundingClientRect(),select=modelSelect(chat.id);
-    const models=select?[...select.options].filter(option=>option.value&&!option.disabled&&!option.textContent?.includes('…')).map(option=>({value:option.value,label:option.textContent||option.value,current:option.value===select.value})):[];
+    const models=select&&!select.disabled?[...select.options].filter(option=>option.value!=='__custom__'&&!option.disabled&&!option.textContent?.includes('…')).map(option=>({value:option.value,label:option.textContent||option.value,current:option.value===select.value})):[];
     setMenu({chat,x:box.left,y:box.top-8,models});
   }
   const menuItems:CardAction[]=!menu?[]:[
     ...executors.map(item=>{const current=item.provider===menu.chat.provider&&(item.account||'')===(menu.chat.account||'')&&(!item.account||!menu.chat.model||item.model===menu.chat.model);
       const other=item.provider!==menu.chat.provider||(item.account||'')!==(menu.chat.account||'');
       return {label:item.label,current,disabled:other&&!!menu.chat.session,onSelect:()=>{patch(menu.chat.id,{provider:item.provider,account:item.account,model:item.model});}};}),
-    ...menu.models.filter(model=>!executors.some(item=>item.account&&item.account===menu.chat.account&&item.model===model.value)).map(model=>({label:l('Model: ','Модель: ')+model.label,current:model.current,onSelect:()=>{chooseModel(menu.chat.id,model.value);patch(menu.chat.id,{model:model.value});}})),
+    ...menu.models.filter(model=>!executors.some(item=>item.account&&item.account===menu.chat.account&&item.model===model.value)).map(model=>({label:l('Model: ','Модель: ')+model.label,current:model.current,onSelect:()=>{patch(menu.chat.id,{model:model.value});}})),
   ];
   return <div className="board-point-chats nodrag nowheel nopan">{chats.map(chat=>{
     const cards=chat.cardIds.filter(id=>titles.has(id)),left=chat.x*view.zoom+view.x,top=chat.y*view.zoom+view.y;
     const label=chat.session?.customTitle||chat.session?.summary||(cards.length?titles.get(cards[0])!:l('Chat on the board','Чат на доске'));
     if(chat.collapsed)return <button key={chat.id} type="button" className="board-point-pin" style={{left,top}} title={label} aria-label={l('Open chat: ','Открыть чат: ')+label} onClick={()=>patch(chat.id,{collapsed:false})}><MessageSquare size={15} aria-hidden="true"/>{cards.length>0&&<span>{cards.length}</span>}</button>;
+    const images=boardGalleryImages(board.notes.filter(note=>cards.includes(note.id)));
     const pointChat:NonNullable<EmbeddedChatOptions['pointChat']>={
-      id:chat.id,boardId:board.id,account:chat.session?.account??chat.account??'',
-      modelAction:<button type="button" className="board-point-model" aria-haspopup="menu" aria-label={l('Provider and model','Провайдер и модель')} title={l('Provider and model','Провайдер и модель')} onClick={event=>openMenu(chat,event.currentTarget)}><SlidersHorizontal size={15}/></button>,
+      model:chat.model,id:chat.id,boardId:board.id,account:chat.session?.account??chat.account??'',
+      modelAction:<button type="button" className="board-point-model" aria-haspopup="menu" aria-label={l('Provider and model','Провайдер и модель')} title={[l('Provider and model','Провайдер и модель'),chat.model].filter(Boolean).join(' · ')} onClick={event=>openMenu(chat,event.currentTarget)}><SlidersHorizontal size={15}/></button>,
       onAccepted(job,summary){
         patch(chat.id,{jobId:job.id,session:{sessionId:job.sessionId||'pending-'+job.id,
           cwd:job.cwd,provider:job.provider||chat.provider,account:job.account,summary,lastModified:job.startedAt}});
       }
     };
-    return <section key={chat.id} data-point-chat={chat.id} className="board-point-chat" style={{'--anchor-x':left+'px','--anchor-y':top+'px'} as React.CSSProperties} aria-label={l('Chat on the board','Чат на доске')} onKeyDown={e=>e.stopPropagation()} onPointerDown={e=>e.stopPropagation()} onWheel={e=>e.stopPropagation()} onContextMenu={e=>e.stopPropagation()} onDoubleClick={e=>e.stopPropagation()}>
+    return <section key={chat.id} data-point-chat={chat.id} className="board-point-chat" style={{'--anchor-x':left+'px','--anchor-y':top+'px'} as React.CSSProperties} aria-label={l('Chat on the board','Чат на доске')} onKeyDown={e=>{if(e.currentTarget.contains(e.target as Node))e.stopPropagation();}} onPointerDown={e=>e.stopPropagation()} onWheel={e=>e.stopPropagation()} onContextMenu={e=>e.stopPropagation()} onDoubleClick={e=>e.stopPropagation()}>
       <header>
         <MessageSquare size={15} aria-hidden="true"/><strong title={label}>{label}</strong>
         {cards.length>0&&<button type="button" className="board-point-count" aria-expanded={listed===chat.id} title={l('Attached cards','Прикреплённые карточки')} onClick={()=>setListed(listed===chat.id?'':chat.id)}>{l('Cards: ','Карточек: ')}{cards.length}</button>}
@@ -113,6 +108,7 @@ export function BoardPointChats({connection,board,chats,patch,remove}:{connectio
           onCreated:session=>patch(chat.id,{session:{...session,provider:session.provider||chat.provider}}),onBack:()=>patch(chat.id,{collapsed:true})}}/>
       </Suspense>
       </div>
+      {images.length>0&&<div className="board-attachment-strip"><BoardImages connection={connection} root={board.root} images={images}/></div>}
     </section>;
   })}{menu&&<CardActionMenu label={l('Provider and model','Провайдер и модель')} point={menu} items={menuItems} onClose={()=>setMenu(null)}/>}</div>;
 }

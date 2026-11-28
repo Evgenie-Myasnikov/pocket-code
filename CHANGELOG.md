@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Bug Fixes
+
+- Board point chats send their saved model directly and center the usage ring on the submit control. Board and point-chat footers show clickable attachment thumbnails. Production build and four focused Edge scenarios passed, including model ID in the outgoing request after reopening, ring geometry and thumbnail viewer dismissal.
+
 ## [0.29.12](https://github.com/Evgenie-Myasnikov/pocket-code/compare/v0.29.11...v0.29.12) (2026-11-28)
 
 Published [0.29.12](https://github.com/Evgenie-Myasnikov/pocket-code/releases/tag/v0.29.12) from [feature/strata-like-ui](https://github.com/Evgenie-Myasnikov/pocket-code/tree/feature/strata-like-ui) at [51aacb8](https://github.com/Evgenie-Myasnikov/pocket-code/commit/51aacb81a233e6830dd5e0c6ea1c1c6671338f88). Verified all four asset sizes and SHA-256 digests against GitHub. The APK signing certificate matches 0.29.11.

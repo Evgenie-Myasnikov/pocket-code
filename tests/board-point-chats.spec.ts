@@ -5,7 +5,7 @@ const first='11111111-1111-4111-8111-111111111111',second='33333333-3333-4333-83
 async function openBoard(page:Page){
   await page.setViewportSize({width:1440,height:900});await page.addInitScript(()=>{(window as any).testPlanCatalog={providers:['claude','codex'],accounts:[],executors:[{provider:'claude',label:'Claude'},{provider:'codex',label:'Codex'},{provider:'claude',account:'44444444-4444-4444-8444-444444444444',model:'sample-local',label:'Sample local model'}]};});await desktop(page);
   await page.evaluate(({first,second})=>{
-    const notes=[{id:first,title:'Synthetic near card',description:'Acceptance criteria',branch:'',status:'idea',priority:'normal',x:40,y:40,dependencies:[]},
+    const notes=[{id:first,title:'Synthetic near card',images:[{path:'project-boards/assets/'+'a'.repeat(64)+'.png',caption:'Sample image'}],description:'Acceptance criteria',branch:'',status:'idea',priority:'normal',x:40,y:40,dependencies:[]},
       {id:second,title:'Synthetic distant card',description:'Other criteria',branch:'',status:'idea',priority:'normal',x:3000,y:1800,dependencies:[]}];
     (window as any).projectBoardOverride={id:'22222222-2222-4222-8222-222222222222',name:'Atlas',root:'C:\\Demo\\Atlas',repositoryFile:'board-22222222-2222-4222-8222-222222222222.json',repositoryRevision:'a'.repeat(64),revision:0,versions:[],branches:[],notes,
       canvas:{version:1,items:notes.map(n=>({id:n.id,kind:'card',text:n.title,description:n.description,color:'sand',x:n.x,y:n.y,width:280,height:280})),links:[]}};
@@ -31,7 +31,15 @@ test('the board has no side chat: a chat starts at a point, attaches the nearest
   await expect(cards).toContainText('Synthetic near card');
   await expect(chat.getByRole('textbox').first()).toBeVisible();
   await page.screenshot({path:'.local/board-point-chat.png'});
-  await expect(chat.locator('.composer-submit-usage .usage-indicator')).toBeVisible();
+  const thumb=chat.locator('.board-attachment-strip .board-image-thumb');
+  await expect(thumb).toBeEnabled();
+  await thumb.click();
+  await expect(page.getByRole('dialog').last()).toBeVisible();
+  await page.keyboard.press('Escape');
+  const ring=(await chat.locator('.composer-submit-usage .usage-indicator svg').boundingBox())!;
+  const send=(await chat.locator('.send-button').boundingBox())!;
+  expect(Math.abs(ring.x+ring.width/2-send.x-send.width/2)).toBeLessThan(1);
+  expect(Math.abs(ring.y+ring.height/2-send.y-send.height/2)).toBeLessThan(1);
   await chat.getByRole('button',{name:'Provider and model',exact:true}).click();
   const menu=page.getByRole('menu',{name:'Provider and model'});
   await expect(menu.getByRole('menuitem',{name:'Sample local model'})).toBeVisible();
@@ -66,12 +74,15 @@ test('a point chat restores its own draft after collapse and sends the attached 
   await page.getByRole('menuitem',{name:'Chat here',exact:true}).click();
   const chat=page.getByRole('region',{name:'Chat on the board'}),input=chat.getByRole('textbox').first();
   expect((await input.boundingBox())!.width).toBeGreaterThan(160);
+  await chat.getByRole('button',{name:'Provider and model'}).click();
+  await page.getByRole('menuitem',{name:'Model: Opus'}).click();
   await input.fill('Review this card');
   await chat.getByRole('button',{name:'Collapse chat'}).click();
   await page.getByRole('button',{name:/^Open chat:/}).click();
   await expect(input).toHaveValue('Review this card');
   await input.press('Enter');
   await expect.poll(()=>page.evaluate(()=>(window as any).desktopCalls.filter((c:any)=>c.endpoint==='/jobs'&&c.action==='write').length)).toBe(1);
+  expect(await page.evaluate(()=>(window as any).desktopCalls.find((c:any)=>c.endpoint==='/jobs'&&c.action==='write').data.model)).toBe('opus');
   const snapshot=await page.evaluate(()=>{
     const calls=(window as any).desktopCalls;
     const file=calls.find((c:any)=>c.endpoint==='/uploads'&&c.data.name==='Board selection.txt');

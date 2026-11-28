@@ -60,3 +60,13 @@
 @media(prefers-reduced-motion:reduce){ .board-point-model { transition:none; } }
 .board-point-chats .board-point-model.board-point-model { min-width:30px;min-height:30px;border:0;border-radius:50%;box-shadow:none;background:transparent; }
 .board-point-chats .board-point-model.board-point-model:hover { background:var(--bg); }
+
+.board-point-body .composer .composer-submit { width:auto;height:auto;place-items:center; }
+.board-point-chat .composer .composer-submit>:is(.send-button,.stop-button) { box-sizing:border-box;width:36px;height:36px;min-width:36px;min-height:36px;margin:0;padding:0; }
+.board-point-chat .composer-submit-usage>.usage-indicator { box-sizing:border-box;justify-content:center; }
+.board-attachment-strip { flex:none;min-width:0;background:var(--panel);border-top:1px solid var(--line); }
+.board-attachment-strip .board-images { flex-wrap:nowrap;overflow-x:auto;padding:4px 8px;gap:4px; }
+.board-attachment-strip .board-image-item { width:44px;flex:none; }
+.board-attachment-strip .board-image-thumb { height:44px;min-height:44px;padding:2px;overflow:hidden; }
+.board-attachment-strip .board-image-thumb img { height:100%;width:100%; }
+.board-attachment-strip .board-image-thumb small { display:none; }
