@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## [0.29.13](https://github.com/Evgenie-Myasnikov/pocket-code/compare/v0.29.12...v0.29.13) (2026-11-28)
+
+Published [0.29.13](https://github.com/Evgenie-Myasnikov/pocket-code/releases/tag/v0.29.13) from [feature/strata-like-ui](https://github.com/Evgenie-Myasnikov/pocket-code/tree/feature/strata-like-ui) at [8b4f399](https://github.com/Evgenie-Myasnikov/pocket-code/commit/8b4f399c87c7c4826f62c87282bbdade321e4874). All four published asset digests verified; APK signing certificate matches 0.29.12.
 
 ### Bug Fixes
 
