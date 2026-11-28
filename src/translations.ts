@@ -1056,6 +1056,8 @@ export const english: Record<string, string> = {
   "ошибка": "error",
   "Свернуть": "Collapse",
   "Сообщения и подтверждения": "Messages and approvals",
+  "Показывать статистику токенов": "Show token statistics",
+  "Скорость, количество токенов и заполнение контекста под полем сообщения.": "Speed, token count and context usage below the message field.",
   "Enter отправляет, Shift+Enter — новая строка": "Enter sends, Shift+Enter adds a new line",
   "Без этой настройки сообщение отправляется по Ctrl+Enter.": "Without this setting, Ctrl+Enter sends the message.",
   "Ожидание ответа на запрос разрешения": "How long a permission request waits",

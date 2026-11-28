@@ -1,11 +1,11 @@
 {
   "name": "pocket-code",
-  "version": "0.29.11",
+  "version": "0.29.12",
   "description": "Android companion for local Claude Code and Codex workspaces",
   "scripts": {
     "test": "tsx --test tests/*.test.ts tests/*.test.mjs",
     "dev": "vite",
-    "server": "tsx server/index.ts",
+    "server": "node --experimental-sqlite --import tsx server/index.ts",
     "build": "tsc --noEmit && vite build",
     "android:sync": "npm run build && cap sync android",
     "test:ui": "playwright test",

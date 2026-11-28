@@ -52,9 +52,11 @@ async function until(predicate: () => boolean) {
 
 test('a Codex file change streams native patch revisions and attributes output usage to its own resumed turn',async t=>{
   const {service,rpc,input}=await setup(t);
+  const events:string[]=[];service.recordEvent=(_job,kind)=>events.push(kind);
   service.start({...input,sessionId:'session-1'});
   await until(()=>rpc.requests.some(r=>r.method==='turn/start'));
   const notify=(method:string,data:object)=>rpc.notification(method,data);
+  notify('fixture/futureEvent',{});assert.ok(events.includes('fixture/futureEvent'));
   const patch=(diff:string)=>[{path:'src/example.ts',kind:{type:'update',movePath:null},diff}];
   notify('item/started',{item:{type:'fileChange',id:'patch-1',status:'inProgress',changes:patch('+const a = 1;')}});
   await until(()=>service.get(input.id).writePreviews?.[0]?.content==='+const a = 1;');

@@ -1,6 +1,6 @@
 /* Prose roles stay independent of the app scale and code/review measurements. */
 :root .chat-canvas .message .markdown,:root .appearance-preview{
- font-family:var(--font-chat);font-kerning:normal;font-variant-ligatures:common-ligatures;letter-spacing:normal;text-align:start;overflow-wrap:anywhere;
+ font-family:var(--transcript-font,var(--font-chat));font-kerning:normal;font-variant-ligatures:common-ligatures;letter-spacing:normal;text-align:start;overflow-wrap:anywhere;
 }
 :root .chat-canvas .message .markdown{font-size:inherit;font-weight:var(--fw-regular);line-height:var(--chat-line-height,1.65);min-width:0}
 :root .chat-canvas .message .markdown :is(p,ul,ol,blockquote,pre,.markdown-table-scroll){margin-block:var(--chat-prose-gap)}

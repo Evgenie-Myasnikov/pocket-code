@@ -15,7 +15,7 @@ import './composer-controls.css';
 /** A paste this long becomes a text attachment that can be put back into the message. */
 export const LONG_PASTE=10000;
 type Props={
-  scopeKey?:string;
+  scopeKey?:string;modelAction?:ReactNode;
   improveScope?:ImproveScope;
   boardSelection?:BoardSelection|null;onRevealBoardSelection?(id:string):void;
   text:string;label:string;placeholder:string;disabled?:boolean;uploading:boolean;canSend:boolean;
@@ -41,7 +41,7 @@ function useShortScreen(){
 }
 
 /** Shared Windows/Android input. Resizing never changes the draft or selection. */
-export function ChatComposer({scopeKey,improveScope,boardSelection,onRevealBoardSelection,text,label,placeholder,disabled,uploading,canSend,attachments,controls,projectPicker,usage,stopLabel,busy=false,stopping=false,mode='send',blockedReason,stopRetry=false,enterSends=false,keyHint=false,onText,onRemove,onFiles,onBoardImage,onRetry,onInsertText,onRecall,onSend,onStop}:Props){
+export function ChatComposer({scopeKey,modelAction,improveScope,boardSelection,onRevealBoardSelection,text,label,placeholder,disabled,uploading,canSend,attachments,controls,projectPicker,usage,stopLabel,busy=false,stopping=false,mode='send',blockedReason,stopRetry=false,enterSends=false,keyHint=false,onText,onRemove,onFiles,onBoardImage,onRetry,onInsertText,onRecall,onSend,onStop}:Props){
   const input=useRef<HTMLTextAreaElement>(null),files=useRef<HTMLInputElement>(null),hadFocus=useRef(false),focusAtPress=useRef(false);
   const [wave,setWave]=useState<{id:number;x:number;y:number}|null>(null),waveSequence=useRef(0),wavePointer=useRef(0);
   const ripple=()=>{if(disabled||matchMedia('(prefers-reduced-motion: reduce), (forced-colors: active)').matches)return;const rect=input.current?.closest('.prompt-composer')?.getBoundingClientRect();if(rect?.width&&rect.height)setWave({id:++waveSequence.current,x:1+16/rect.width,y:1+16/rect.height});};
@@ -107,6 +107,7 @@ export function ChatComposer({scopeKey,improveScope,boardSelection,onRevealBoard
       <ComposerAttachButton disabled={disabled} uploading={uploading} projectPicker={projectPicker} chooseFiles={()=>files.current?.click()}/>
       <div className="composer-models">{controls}</div>
       <div className="composer-actions">
+        {modelAction}
         {improveScope&&<ImproveTaskText key={'improve:'+scopeKey} {...improveScope} compact field="instructions" value={text} maxLength={100000} onApply={onText} disabled={disabled||busy}/>}
         <VoiceInput key={scopeKey} disabled={disabled} focus={()=>input.current?.focus({preventScroll:true})} onText={value=>onText(text+(text&&!/\s$/.test(text)?' ':'')+value)}/>
         {!stopOnly&&stopControl}

@@ -137,7 +137,8 @@ export async function runHostUpdate(input, hooks = {}) {
     const logFile = path.join(path.dirname(config.statusFile), `host-${config.version}-${randomUUID()}.log`);
     const log = await open(logFile, 'wx', 0o600);
     try {
-      const child = spawn(config.nodeExecutable, ['--import', 'tsx', 'server/index.ts'], { cwd: directory, env: childEnv, shell: false, windowsHide: true, detached: true, stdio: ['ignore', log.fd, log.fd] });
+      const sqliteFlags=process.versions.node.startsWith('22.12.')?['--experimental-sqlite']:[];
+      const child = spawn(config.nodeExecutable, [...sqliteFlags,'--import', 'tsx', 'server/index.ts'], { cwd: directory, env: childEnv, shell: false, windowsHide: true, detached: true, stdio: ['ignore', log.fd, log.fd] });
       const owned = { child, exited: false };
       child.once('error', () => { owned.exited = true; }); child.once('exit', () => { owned.exited = true; }); child.unref();
       return owned;

@@ -55,6 +55,7 @@ export function useAppearance(ownsDocument = true) {
     const family=fontFamily(appearance);
     if(family){root.style.setProperty('--font-sans',family);root.style.setProperty('--font-display',family);}else{root.style.removeProperty('--font-sans');root.style.removeProperty('--font-display');}
     root.style.setProperty('--font-chat','var(--font-sans)');
+    root.style.setProperty('--transcript-font',appearance.fontChosen||appearance.chatFont!=='vscode'?'var(--font-chat)':'var(--font-chat-code)');
     root.dataset.compact = String(appearance.compact);
     root.dataset.palette = appearance.palette;
     const palette = palettes.find((p) => p.id === appearance.palette)!;

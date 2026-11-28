@@ -1,3 +1,4 @@
+import {eventLabel,type EventSink} from './provider-events.js';
 import type {BoardMcpConfiguration} from './board-mcp-runtime.js';
 import {claudeExecutableOption} from './claude-executable.js';
 import { userInputBlocks } from './user-input-blocks.js';
@@ -38,6 +39,7 @@ function claudeNotice(job: Job, event: any): ChatMessage | undefined {
 export class Jobs {
   private boardMcp:BoardMcpConfiguration=()=>({});
   setBoardMcpConfiguration(config:BoardMcpConfiguration){this.boardMcp=config;}
+  recordEvent?:EventSink;
   recordGeneration?:(job:JobView)=>void;
   /** The real context window of an API connection's model; Claude Code reports a guess for model names it does not know. */
   contextWindowFor?:(account:string)=>number|undefined;
@@ -164,10 +166,15 @@ export class Jobs {
         systemPrompt: { type: 'preset', preset: 'claude_code', append: await projectBoardInstructions(input.cwd) },
         ...claudeExecutableOption(),
         ...(input.env ? { env: input.env } : {}),
-        canUseTool: async (tool, toolInput, options) => this.ask(job, tool, toolInput, options.signal, options.suggestions),
+        canUseTool: async (tool, toolInput, options) => {this.recordEvent?.(job,'permission.request',tool);return this.ask(job, tool, toolInput, options.signal, options.suggestions);},
       } });
       job.query = stream;
       for await (const event of stream) {
+        const part=event.type==='stream_event'?event.event:undefined;
+        this.recordEvent?.(job,event.type,eventLabel('subtype' in event?event.subtype:undefined,part?.type,
+          part?.type==='content_block_delta'?part.delta.type:part?.type==='content_block_start'?part.content_block.type:undefined,
+          'status' in event?event.status:undefined,'tool_name' in event?event.tool_name:undefined,
+          'summary' in event&&event.type==='system'?event.summary:undefined,'parent_tool_use_id' in event&&event.parent_tool_use_id?'subagent':undefined));
         // Token deltas change only the partial text; everything else may change the transcript a poll must resend.
         if (event.type !== 'stream_event') { updateClaudeAgents(job.messages, event); job.messagesRevision = (job.messagesRevision || 0) + 1; }
         // Forwarded child messages have their own session/deltas/results. They must

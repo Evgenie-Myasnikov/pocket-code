@@ -118,3 +118,13 @@ test('Copilot tool permissions are explicit and stopping resolves pending decisi
 test('Copilot full access approves tools and answers scheduled questions without waiting for a person',async()=>{const f=fixture(),i={...input(),access:'full' as const};f.service.start(i);await waitFor(()=>!!f.config());assert.equal((await f.config().onPermissionRequest({kind:'write',path:'example.txt'})).kind,'approved');assert.equal(f.service.get(i.id).approvals.length,0);assert.deepEqual(await f.config().onUserInputRequest({question:'Which path?',choices:['A','B']}),{answer:'No user is available to answer questions during this scheduled run. Proceed using the supplied instructions and reasonable, reversible assumptions.',wasFreeform:true});assert.equal(f.service.get(i.id).approvals.length,0);f.finish();await f.service.close();});
 test('Copilot follow-ups are idempotent and late errors cannot revive stopped jobs',async()=>{const f=fixture(),i=input();f.service.start(i);await waitFor(()=>!!f.config());const next={id:randomUUID(),text:'Clarification'};await f.service.followup(i.id,next);await f.service.followup(i.id,next);assert.equal(f.service.get(i.id).messages.length,2);f.service.stop(i.id);f.emit({type:'session.error',data:{message:'Late error'}});assert.equal(f.service.get(i.id).status,'stopped');await f.service.close();});
 test('Copilot tool events preserve command names and results',()=>{assert.equal(copilotMessage({id:'x',type:'tool.execution_start',data:{toolCallId:'t',toolName:'shell',arguments:{command:'test'}}} as any)?.blocks[0].name,'shell');assert.equal(copilotMessage({id:'y',type:'tool.execution_complete',data:{toolCallId:'t',success:false,error:{message:'Failed'}}} as any)?.blocks[0].is_error,true);});
+
+test('Copilot forwards unfamiliar SDK events to the owning run journal',async()=>{
+ const f=fixture(),options=input(),events:string[]=[];
+ f.service.recordEvent=(job,type)=>events.push(job.id+'/'+type);
+ f.service.start(options);
+ try{
+   await waitFor(()=>!!f.config());
+   f.emit({type:'future.notice',data:{}});assert.ok(events.includes(options.id+'/future.notice'));
+ }finally{f.finish();await f.service.close();}
+});

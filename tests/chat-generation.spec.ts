@@ -82,3 +82,22 @@ test('a local model that reports no output count shows an estimated speed and to
   for(let i=1;i<=6;i++){await page.evaluate(step=>{const run=(window as any).testRuns[0];run.generation={...run.generation,estimatedTokens:10+step*40};run.revision++;},i);await page.waitForTimeout(1000);}
   await expect(footer.locator('.chat-generation-rate b')).toHaveText(/^≈\d/);
 });
+
+test('token statistics can be hidden, stay hidden after reload and can be restored',async({page})=>{
+  await desktop(page);
+  const chat=page.locator('.desktop-sessions > button[data-chat-id="alpha"]');
+  const footer=page.getByRole('group',{name:'Token usage'});
+  async function settings(){
+    await page.getByRole('button',{name:'Settings',exact:true}).click();
+    const section=page.locator('.settings-index').getByRole('button',{name:'Chat',exact:true});
+    if(await section.isVisible())await section.click();
+    return page.getByRole('switch',{name:'Show token statistics'});
+  }
+  await chat.click();await expect(footer).toBeVisible();
+  const toggle=await settings();await expect(toggle).toBeChecked();await toggle.uncheck();
+  await chat.click();await expect(footer).toHaveCount(0);
+  await page.reload();await chat.click();await expect(page.locator('.composer-area')).toBeVisible();
+  await expect(footer).toHaveCount(0);
+  const restored=await settings();await expect(restored).not.toBeChecked();await restored.check();
+  await chat.click();await expect(footer).toBeVisible();
+});

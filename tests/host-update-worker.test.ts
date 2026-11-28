@@ -66,7 +66,7 @@ test('host worker hands off gracefully and verifies the exact new process', asyn
   await runHostUpdate(config, io.hooks);
   assert.equal(io.starts.length, 1); assert.deepEqual(io.killed, []);
   const launch = io.starts[0];
-  assert.equal(launch.executable, process.execPath); assert.deepEqual(launch.args, ['--import', 'tsx', 'server/index.ts']);
+  assert.equal(launch.executable, process.execPath); assert.deepEqual(launch.args, [...(process.versions.node.startsWith('22.12.')?['--experimental-sqlite']:[]),'--import', 'tsx', 'server/index.ts']);
   assert.equal(launch.options.cwd, config.stagedDir); assert.equal(launch.options.shell, false); assert.equal(launch.options.windowsHide, true); assert.equal(launch.options.detached, true);
   assert.equal(launch.options.env.POCKET_EXISTING_TUNNEL_URL, config.publicUrl); assert.equal(launch.options.env.POCKET_EXISTING_TUNNEL_PID, String(config.tunnelPid));
   assert.equal(launch.options.env.POCKET_DATA_DIR, config.dataDir); assert.deepEqual(JSON.parse(launch.options.env.POCKET_ROOTS), config.roots);

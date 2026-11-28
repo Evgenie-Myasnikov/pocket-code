@@ -1,3 +1,4 @@
+import {eventLabel,type EventSink} from './provider-events.js';
 import type {BoardMcpConfiguration} from './board-mcp-runtime.js';
 import { userInputBlocks } from './user-input-blocks.js';
 import {randomUUID} from 'node:crypto';
@@ -26,7 +27,8 @@ export function copilotMessage(event:SessionEvent):ChatMessage|null{
 type Input={id:string;cwd:string;sessionId?:string;text:string;displayText?:string;model?:string;mode:'default'|'plan';maxBudgetUsd:number;approvalTimeoutMs?:number;access?:'full'|'ask';baseMessageCount?:number;attachmentPaths?:string[];jira?:JobView['jira']};
 type Run={view:JobView;session?:CopilotSession;pending:Map<string,(allow:boolean,answers?:Record<string,string>)=>void>;followups:Followups;approvalTimeoutMs:number};
 export class CopilotService{
- recordGeneration?:(job:JobView)=>void;
+ recordEvent?:EventSink;
+  recordGeneration?:(job:JobView)=>void;
  async refreshAuthentication(){if(this.list().some(job=>job.status==='running'))throw new HttpError(409,'Provider is busy');await this.client.stop();this.starting=undefined;}
  private boardMcp:BoardMcpConfiguration=()=>({});
  setBoardMcpConfiguration(config:BoardMcpConfiguration){this.boardMcp=config;}
@@ -135,13 +137,17 @@ export class CopilotService{
   const client=await this.connect();await allowedPath(this.roots,input.cwd,true);if(run.view.status!=='running')return;
   const mcpServers=this.boardMcp(input.cwd);
   const config={workingDirectory:input.cwd,...(Object.keys(mcpServers).length?{mcpServers}:{}),model:input.model||'auto',streaming:true,systemMessage:{mode:'append' as const,content:await projectBoardInstructions(input.cwd)},
-   onPermissionRequest:async(request:any)=>{if(run.view.status!=='running')return{kind:'denied-interactively-by-user' as const};if(input.access==='full')return{kind:'approved' as const};const response=await this.ask(run,request.kind||'Copilot tool',request);return{kind:response.allow?'approved' as const:'denied-interactively-by-user' as const};},
-   onUserInputRequest:async(request:any)=>{if(run.view.status!=='running')return{answer:'Cancelled',wasFreeform:true};if(input.access==='full')return{answer:'No user is available to answer questions during this scheduled run. Proceed using the supplied instructions and reasonable, reversible assumptions.',wasFreeform:true};const response=await this.ask(run,'AskUserQuestion',{questions:[{question:request.question,allowFreeform:request.allowFreeform,options:request.choices?.map((label:string)=>({label}))}]});const answer=response.allow?response.answers?.[request.question]||'':'Cancelled';return{answer,wasFreeform:!response.allow||!request.choices?.includes(answer)};}};
+   onPermissionRequest:async(request:any)=>{this.recordEvent?.(run.view,'permission.request',request.kind);if(run.view.status!=='running')return{kind:'denied-interactively-by-user' as const};if(input.access==='full')return{kind:'approved' as const};const response=await this.ask(run,request.kind||'Copilot tool',request);return{kind:response.allow?'approved' as const:'denied-interactively-by-user' as const};},
+   onUserInputRequest:async(request:any)=>{this.recordEvent?.(run.view,'user_input.request');if(run.view.status!=='running')return{answer:'Cancelled',wasFreeform:true};if(input.access==='full')return{answer:'No user is available to answer questions during this scheduled run. Proceed using the supplied instructions and reasonable, reversible assumptions.',wasFreeform:true};const response=await this.ask(run,'AskUserQuestion',{questions:[{question:request.question,allowFreeform:request.allowFreeform,options:request.choices?.map((label:string)=>({label}))}]});const answer=response.allow?response.answers?.[request.question]||'':'Cancelled';return{answer,wasFreeform:!response.allow||!request.choices?.includes(answer)};}};
   run.session=input.sessionId?await client.resumeSession(input.sessionId,config):await client.createSession(config);run.view.sessionId=run.session.sessionId;run.view.revision++;
   if(run.view.status!=='running'){await run.session.abort();return;}
   const previews=new ToolInputPreviews();
   const generation=new CopilotGeneration(!input.sessionId);
   unsubscribe=run.session.on(event=>{
+    const fields=event.data as Record<string,unknown>|undefined;
+    this.recordEvent?.(run.view,event.type,eventLabel(fields?.toolName,fields?.status,
+      event.type==='tool.execution_progress'?fields?.progressMessage:event.type==='session.error'?fields?.message:undefined,
+      event.agentId?'subagent':undefined));
     if(run.view.status!=='running')return;
     generation.observe(run.view,event);
     if(!event.agentId){

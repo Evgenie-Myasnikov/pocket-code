@@ -54,10 +54,12 @@ test('Gemini chats stream from the CLI, list from its history and resume the sam
   try{
     const status=await service.status();
     assert.equal(status.access,'ready');assert.deepEqual(status.models.map(m=>m.id),['gemini-3-pro-preview','gemini-2.5-flash']);
+    const events:string[]=[];service.recordEvent=(_job,kind)=>events.push(kind);
     const first=service.start({id:randomUUID(),cwd:project,text:'Hello',model:'gemini-2.5-flash'});
     const sessionId=first.sessionId!;
     await waitFor(()=>service.get(first.id).status!=='running');
     const done=service.get(first.id);
+    for(const kind of ['init','message','result'])assert.ok(events.includes(kind),kind);
     assert.equal(done.status,'done',done.error||'');
     assert.equal(done.messages.at(-1)!.blocks[0].text,'Hello from Gemini');
     assert.ok(done.messages.some(m=>m.blocks[0].type==='tool_result'&&m.blocks[0].content==='Synthetic file text'));
@@ -117,9 +119,17 @@ test('Gemini API lists chats, starts jobs with its access mode and keeps Jira pr
     assert.equal(response.status,200,await response.clone().text());
     assert.equal(started.access,'yolo');assert.equal(started.sessionId,sid);assert.equal(started.model,'gemini-2.5-pro');assert.equal(started.baseMessageCount,1);
     assert.equal((await(await request('/jobs?provider=gemini')).json()).length,1);
+    engine.recordEvent(runs.get(id),'fixture.future','progress');
+    for(const url of [`/jobs/${id}/provider-events`,`/sessions/${sid}/provider-events?provider=gemini`]){
+      const page=await request(url);assert.equal(page.status,200);
+      assert.equal((await page.json()).rows[0].kind,'fixture.future');
+      assert.equal((await fetch(base+url)).status,401);
+    }
+    assert.ok((await request(`/jobs/${id}/provider-events?before=-2`)).status>=400);
+
     assert.equal((await request(`/jobs/${id}/stop`,{})).status,200);assert.equal(runs.get(id).status,'stopped');
     assert.equal((await request('/jobs',{id:randomUUID(),provider:'claude',cwd:root,text:'x',geminiAccess:'yolo'})).status,400);
     // Jira, task chains and scheduled tasks keep their three agent providers.
     assert.equal((await request('/jira/queue?provider=gemini')).status,400);
-  }finally{await new Promise<void>(resolve=>server.close(()=>resolve()));await rm(root,{recursive:true,force:true});}
+  }finally{await runtime.closeTaskServices();await new Promise<void>(resolve=>server.close(()=>resolve()));await rm(root,{recursive:true,force:true});}
 });

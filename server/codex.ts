@@ -1,3 +1,4 @@
+import {eventLabel,type EventSink} from './provider-events.js';
 import type {BoardMcpConfiguration} from './board-mcp-runtime.js';
 import {updatePatchPreviews,removeWritePreview} from './write-preview.js';
 import {CodexTurnGeneration} from './codex-generation.js';
@@ -26,6 +27,9 @@ export type CodexServiceOptions = { rpcFactory?: () => CodexRpc | Promise<CodexR
 /** Small history pages: one generated image is 4-5 MB inline, and a page must fit the protocol line limit. */
 const CODEX_ITEM_PAGE = 20, CODEX_TURN_PAGE = 10;
 export class CodexService {
+  // A new thread can announce itself before thread/start resolves. Match that announcement
+  // only once the RPC reply has confirmed both thread identity and working directory.
+  private earlyThreads=new Set<string>();
   private usageByJob=new WeakMap<CodexJob,CodexTurnGeneration>();
   async refreshAuthentication(){if(this.list().some(job=>job.status==='running'))throw new HttpError(409,'Provider is busy');const old=this.rpc;this.rpc=undefined;this.ready=undefined;old?.close();}
   async usage() { return normalizeCodexUsage(await (await this.connect()).request('account/rateLimits/read', {})); }
@@ -42,6 +46,7 @@ export class CodexService {
   }
   private rpc?: CodexRpc;
   private ready?: Promise<CodexRpc>;
+  recordEvent?:EventSink;
   recordGeneration?:(job:JobView)=>void;
   private jobs = new Map<string, CodexJob>();
   private closed = false;
@@ -373,6 +378,7 @@ export class CodexService {
         throw new HttpError(409,'Codex did not open the requested working directory. Check the project folder and try again.');
       verifyCodexPermissions(session, permissions);
       job.sessionId = session.thread.id; job.cwd = cwd; job.revision++;
+      if(this.earlyThreads.delete(session.thread.id))this.recordEvent?.(job,'thread/started');
       if (job.cancelled) return;
       if (input.reasoningEffort) {
         const catalog = codexModels((await rpc.request('model/list', { includeHidden: false, limit: 100 })).data);
@@ -400,11 +406,20 @@ export class CodexService {
   }
   private notification(message: RpcEnvelope) {
     const p = message.params;
-    if (!p || !p.threadId) return;
+    const threadId=p?.threadId||(message.method==='thread/started'?p?.thread?.id:undefined);
+    if(typeof threadId!=='string')return;
     const usage=message.method==='thread/tokenUsage/updated',receivedAt=Date.now();
-    const job = [...this.jobs.values()].find(j => j.sessionId===p.threadId&&(
-      usage&&j.turnId&&j.turnId===p.turnId||j.status==='running'&&j.acceptingEvents&&(!j.turnId||!p.turnId||j.turnId===p.turnId)));
-    if (!job) return;
+    const candidates=[...this.jobs.values()].filter(j=>j.sessionId===threadId);
+    const job=candidates.find(j=>usage&&j.turnId&&j.turnId===p.turnId||
+      j.status==='running'&&j.acceptingEvents&&(!j.turnId||!p.turnId||j.turnId===p.turnId));
+    const owner=job||(p.turnId?candidates.find(j=>j.turnId===p.turnId):candidates.at(-1));
+    if(owner)this.recordEvent?.(owner,message.method||'notification',eventLabel(p.item?.type,p.item?.status,
+      p.status?.type,message.method==='error'?p.error?.message:undefined));
+    else if(message.method==='thread/started'&&[...this.jobs.values()].some(j=>j.status==='running'&&!j.sessionId)){
+      if(this.earlyThreads.size>=128)this.earlyThreads.delete(this.earlyThreads.values().next().value!);
+      this.earlyThreads.add(threadId);
+    }
+    if(!job)return;
     job.eventQueue = job.eventQueue.then(async () => {
       if (job.status !== 'running' && !usage) return;
       let meter=this.usageByJob.get(job);
@@ -490,6 +505,7 @@ export class CodexService {
     if (request.id === undefined) return;
     const id = request.id, p = request.params || {};
     const job = [...this.jobs.values()].find(j => j.status === 'running' && j.acceptingEvents && !j.cancelled && j.sessionId === p.threadId && (!j.turnId || !p.turnId || j.turnId === p.turnId));
+    if(job)this.recordEvent?.(job,request.method||'request','request');
     const approvalRequest = request.method === 'item/commandExecution/requestApproval' || request.method === 'item/fileChange/requestApproval';
     const questionRequest = request.method === 'item/tool/requestUserInput';
     if (!job || (!approvalRequest && !questionRequest)) { rpc.reject(id, 'This client does not support this request. No permission was granted.'); return; }

@@ -8,6 +8,7 @@ import {folderKey,mountChatBulkDelete} from './chat-bulk-delete.js';
 import {createChatOriginals} from './chat-originals.js';
 import type {ChainDeleteChat,ChainDeletePreview} from '../src/markdown-chain.js';
 import {BoardMcpRuntime} from './board-mcp-runtime.js';
+import {ProviderEvents} from './provider-events.js';
 import {SessionGeneration} from './session-generation.js';
 import {ChatPageSync} from './chat-page-sync.js';
 import {CustomProviders,mountCustomProviders} from './custom-providers.js';
@@ -393,9 +394,11 @@ export async function createApp(config: Config, jobs = new Jobs(), sdk: SDK = { 
   const chatLibrary=new ChatLibrary(path.join(config.uploads,'.chat-library.json'));
   mountChatErasures(app,chatLibrary,()=>!workspaceAccess.current());
   jobs.onSession(job=>{const account=job.account;if(account)void customProviders.name(account).catch(()=>undefined).then(name=>chatLibrary.tagAccount(job.sessionId,account,name)).catch(()=>{});});
+  const providerEvents=new ProviderEvents(path.join(config.uploads,'.tasks','provider-events.sqlite'));
   const generationStore=new SessionGeneration(path.join(config.uploads,'.tasks','chat-generation'));
   for(const engine of [jobs,config.codex,config.copilot,config.gemini]){
-    if(engine)engine.recordGeneration=job=>{void generationStore.record(job).catch(()=>{});if(job.sessionId)void chatLibrary.markOrigins(job.provider||'claude',[job.sessionId],'pocket').then(()=>autoTitle(job)).catch(()=>{});};
+    if(engine)engine.recordEvent=providerEvents.record;
+    if(engine)engine.recordGeneration=job=>{providerEvents.link(job);void generationStore.record(job).catch(()=>{});if(job.sessionId)void chatLibrary.markOrigins(job.provider||'claude',[job.sessionId],'pocket').then(()=>autoTitle(job)).catch(()=>{});};
   }
   /** After the first turn of a chat started in Pocket Code, its own provider names it in a few words; a name the person gave is kept. */
   const titling=new Set<string>();
@@ -622,7 +625,7 @@ export async function createApp(config: Config, jobs = new Jobs(), sdk: SDK = { 
       const row=await sdk.getSessionInfo?.(id,{dir:cwd});
       return row?.sessionId===id&&!!row.cwd&&folderKey(row.cwd)===folderKey(cwd);
     },
-    forget:async(provider,id)=>{await generationStore.forget(provider,id);engineFor(provider).forgetSession?.(id);previews.forget(provider,id);if(provider==='claude')terminals.forgetSession?.(id);},
+    forget:async(provider,id)=>{providerEvents.forget(provider,id);await generationStore.forget(provider,id);engineFor(provider).forgetSession?.(id);previews.forget(provider,id);if(provider==='claude')terminals.forgetSession?.(id);},
   },res=>res.locals.deviceAdmin===true);
   app.get('/api/chat-library/projects',async(_req,res)=>{
     if(workspaceAccess.current())throw new HttpError(403,'Personal chats belong to the connected PC');
@@ -736,6 +739,19 @@ export async function createApp(config: Config, jobs = new Jobs(), sdk: SDK = { 
     const inline=await previews.inline(()=>previewMessages(provider,s));
     if(!inline)throw new HttpError(404,'This chat has no image.');
     res.json({name:entry.image.name,mimeType:inline.mimeType,data:inline.data});
+  });
+  const eventCursor=z.coerce.number().int().positive().safe().optional();
+  app.get('/api/jobs/:id/provider-events',(req,res)=>{
+    const job=jobView(uuid.parse(req.params.id));
+    if(!visibleRoot(job.cwd)||req.query.provider&&req.query.provider!==(job.provider||'claude'))throw new HttpError(404,'Chat not found');
+    providerEvents.link(job);
+    res.json(providerEvents.page({provider:job.provider||'claude',account:job.account,cwd:job.cwd,session:job.sessionId,job:job.id},eventCursor.parse(req.query.before)));
+  });
+  app.get('/api/sessions/:id/provider-events',async(req,res)=>{
+    const provider=chatProviderSchema.parse(req.query.provider),chat=await session(req.params.id,provider);
+    if(!chat.cwd||!visibleRoot(chat.cwd))throw new HttpError(404,'Chat not found');
+    const account='account' in chat&&typeof chat.account==='string'?chat.account:undefined;
+    res.json(providerEvents.page({provider,account,cwd:chat.cwd,session:chat.sessionId},eventCursor.parse(req.query.before)));
   });
   app.get('/api/sessions/:id/generation',async(req,res)=>{
     const provider=chatProviderSchema.parse(req.query.provider),chat=await session(req.params.id,provider);
@@ -1302,7 +1318,7 @@ export async function createApp(config: Config, jobs = new Jobs(), sdk: SDK = { 
       engine.start({id,cwd:sourceRoot,text:prompt,displayText:'Check Pocket Code compatibility after an AI runtime update.',mode:'default',codexAccess:'full',maxBudgetUsd:5});
     });
   }
-  const closeTaskServices=async()=>{closeText();await scheduled.close();await generationStore.flush();await taskChains.close();await disposeNotifications();await taskRuntime!.close();};
+  const closeTaskServices=async()=>{closeText();await scheduled.close();await generationStore.flush();providerEvents.close();await taskChains.close();await disposeNotifications();await taskRuntime!.close();};
   app.locals.closeTaskServices=closeTaskServices;
   return { app, jobs, terminals, queue, codexQueue, copilotQueue, workflow, isBusy, maintainEngines, closeTaskServices, taskRuntime };
 }

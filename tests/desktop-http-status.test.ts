@@ -108,6 +108,8 @@ class Probe {public static int Main(){
  if(!DesktopReadPolicy.Allows("/task-text/providers")||DesktopReadPolicy.AllowsWrite("/task-text/providers")||
     !DesktopReadPolicy.AllowsWrite("/task-text/improve")||DesktopReadPolicy.Allows("/task-text/improve"))
  throw new Exception("Unexpected task text route policy");
+ foreach(string route in new[]{"/jobs/abc/provider-events?before=51","/sessions/abc/provider-events?provider=codex"})
+   if(!DesktopReadPolicy.Allows(route)||DesktopReadPolicy.AllowsWrite(route))throw new Exception("Provider event read policy");
  foreach(string route in new[]{"/task-text/plan/providers","/files?path=C%3A%5CDemo","/file?path=C%3A%5CDemo%5Cguide.md"})
    if(!DesktopReadPolicy.Allows(route)||DesktopReadPolicy.AllowsWrite(route))throw new Exception("Planner source read policy");
  if(!DesktopReadPolicy.AllowsWrite("/task-text/plan")||DesktopReadPolicy.Allows("/task-text/plan")||

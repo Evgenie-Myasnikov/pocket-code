@@ -49,37 +49,53 @@ export function scheduleText(schedule:Schedule,ru:boolean){
  * Opening a task opens its latest run, an ordinary chat; its "…" menu pauses, edits, runs now and deletes it.
  */
 const COLLAPSED='pocket-desktop-scheduled-collapsed';
-export function ScheduledTaskList({connection,online,focusId,sessions,onOpenChat,onEdit,onNew,onRuns}:{
-  connection:Connection;online:boolean;focusId?:string;sessions:Session[];onOpenChat(session:Session):void;onEdit(task:ScheduledTask):void;
+export function ScheduledTaskList({connection,online,focus,sessions,onOpenChat,onEdit,onNew,onRuns,onDeleted}:{
+  connection:Connection;online:boolean;focus?:Session;sessions:Session[];onOpenChat(session:Session):void;onEdit(task:ScheduledTask):void;
   /** The heading's "+": opens the editor for a new task; absent when there is no working folder to run in. */
-  onNew?():void;
+  onNew?():void;onDeleted(id:string):void;
   /** The chats and jobs of every run: they belong to their task, never to the chat list. */
   onRuns?(runs:{sessions:Set<string>;jobs:Set<string>}):void;
 }){
   const ru=useLanguage()==='ru',l=(en:string,rs:string)=>ru?rs:en;
   const [tasks,setTasks]=useState<ScheduledTask[]>([]),[menu,setMenu]=useState<{task:ScheduledTask;x:number;y:number}>(),[removing,setRemoving]=useState<ScheduledTask>(),[error,setError]=useState(''),[notice,setNotice]=useState('');
   useEffect(()=>{if(!notice)return;const timer=window.setTimeout(()=>setNotice(''),3500);return()=>window.clearTimeout(timer);},[notice]);
-  const load=async()=>{try{const list=await request<ScheduledTask[]>(connection,'/scheduled-tasks');const next=Array.isArray(list)?list:[];setTasks(next);
+  const loadRevision=useRef(0);
+  const load=async()=>{const revision=++loadRevision.current;try{const list=await request<ScheduledTask[]>(connection,'/scheduled-tasks');if(revision!==loadRevision.current)return;const next=Array.isArray(list)?list:[];setTasks(next);
     onRuns?.({sessions:new Set(next.flatMap(task=>task.runs.flatMap(run=>run.sessionId?[run.sessionId]:[]))),jobs:new Set(next.flatMap(task=>task.runs.map(run=>run.id)))});}catch{/* An older host has no scheduled tasks; the list stays as it was. */}};
-  useEffect(()=>{if(!online)return;const stop=startVisiblePoll(load,30000);window.addEventListener(SCHEDULED_TASKS_CHANGED,load);return()=>{stop();window.removeEventListener(SCHEDULED_TASKS_CHANGED,load);};},[online,connection.url,connection.token]);
-  const act=async(path:string,data:unknown={})=>{setError('');try{await request(connection,path,data);}catch(e){setError((e as Error).message);}await load();};
-  // Opening a run's chat from anywhere marks its task read.
-  useEffect(()=>{const task=tasks.find(item=>item.unread&&item.runs[0]?.sessionId&&item.runs[0].sessionId===focusId);if(task)void act('/scheduled-tasks/'+task.id+'/read');},[focusId,tasks]);
-  function open(task:ScheduledTask){
-    // The latest run is the chat: a run that has just started has no chat yet, so its job is opened (pending-<run id>) and
-    // fills in as it answers. An earlier run's chat is removed once the next run has one, so it is never opened instead.
-    const latest=task.runs[0],run=latest?.sessionId?latest:latest&&!latest.error?{...latest,sessionId:'pending-'+latest.id}:task.runs.find(item=>item.sessionId);
-    // A task that has not run yet opens as its (empty) plan chat, saying when the first run starts.
-    if(!run?.sessionId){onOpenChat({sessionId:'pending-'+task.id,cwd:task.cwd,summary:task.prompt,lastModified:task.createdAt,provider:task.provider,...(task.account?{account:task.account}:{}),customTitle:task.name,scheduled:true,
-      scheduledNote:latest?.error?l('The last run failed: ','Последний запуск не удался: ')+latest.error:task.paused?l('No run yet. The task is paused.','Запусков ещё не было. Задача на паузе.'):l('No run yet. The first run starts ','Запусков ещё не было. Первый запуск — ')+fullTime(task.nextRunAt)+'.'});return;}
-    // Only the latest run is there, named by its time (09:00, or the day and time when it is not today); nothing can be written to it.
-    const found=sessions.find(item=>item.sessionId===run.sessionId)||{sessionId:run.sessionId,cwd:task.cwd,summary:task.prompt,lastModified:run.at};
-    // The task is the stable chat entry; a new run replaces its visible answer without exposing a new chat title.
-    // Use the task's provider/account as the source of truth. A cached session can omit its Claude account; when the
-    // account changes, DesktopApp's account effect would otherwise clear the just-selected plan chat and show Home.
-    onOpenChat({...found,cwd:task.cwd,provider:task.provider,...(task.provider==='claude'?{account:task.account||''}:{}),customTitle:task.name,scheduled:true});
-    if(task.unread)void act('/scheduled-tasks/'+task.id+'/read');
+  useEffect(()=>{if(!online)return;const stop=startVisiblePoll(load,30000);window.addEventListener(SCHEDULED_TASKS_CHANGED,load);return()=>{loadRevision.current++;stop();window.removeEventListener(SCHEDULED_TASKS_CHANGED,load);};},[online,connection.url,connection.token]);
+  const act=async(path:string,data:unknown={})=>{
+    setError('');
+    try{await request(connection,path,data);}
+    catch(e){setError((e as Error).message);return false;}
+    await load();return true;
+  };
+  function taskSession(task:ScheduledTask):Session{
+    const run=task.runs[0];
+    const awaitingSession=run&&!run.sessionId&&!run.error;
+    const scheduledNote=run?.sessionId||awaitingSession?undefined:run?.error
+      ?l('The last run failed: ','Последний запуск не удался: ')+run.error
+      :task.paused?l('No run yet. The task is paused.','Запусков ещё не было. Задача на паузе.')
+      :l('No run yet. The first run starts ','Запусков ещё не было. Первый запуск — ')+fullTime(task.nextRunAt)+'.';
+    const found=run?.sessionId?sessions.find(item=>item.sessionId===run.sessionId&&item.provider===task.provider):undefined;
+    return {...found,sessionId:run?.sessionId||'pending-'+(awaitingSession?run.id:task.id),
+      summary:task.prompt,customTitle:task.name,cwd:task.cwd,provider:task.provider,account:task.account||'',
+      lastModified:run?.at||task.createdAt,scheduled:true,scheduledTaskId:task.id,
+      scheduledJobId:awaitingSession?run.id:undefined,scheduledNote};
   }
+  const focusedTask=tasks.find(task=>task.id===focus?.scheduledTaskId);
+  useEffect(()=>{
+    if(!focusedTask||!focus)return;
+    const next=taskSession(focusedTask);
+    if(next.sessionId!==focus.sessionId||next.scheduledNote!==focus.scheduledNote||next.customTitle!==focus.customTitle||
+       next.provider!==focus.provider||next.account!==focus.account||next.cwd!==focus.cwd)onOpenChat(next);
+  },[focusedTask,focus,ru]);
+  const readAttempt=useRef('');
+  useEffect(()=>{
+    const task=focusedTask||tasks.find(item=>focus&&item.runs[0]?.sessionId===focus.sessionId&&item.provider===focus.provider);
+    const key=task?.unread?task.id+':'+task.runs[0]?.id:'';
+    if(key&&key!==readAttempt.current)void act('/scheduled-tasks/'+task!.id+'/read');
+    readAttempt.current=key;
+  },[focusedTask,focus,tasks]);
   const [collapsed,setCollapsed]=useState(()=>{try{return localStorage.getItem(COLLAPSED)==='1';}catch{return false;}});
   const toggle=()=>setCollapsed(old=>{const next=!old;try{localStorage.setItem(COLLAPSED,next?'1':'0');}catch{/* The block stays as it is until the window closes. */}return next;});
   const Chevron=collapsed?ChevronRight:ChevronDown;
@@ -92,8 +108,8 @@ export function ScheduledTaskList({connection,online,focusId,sessions,onOpenChat
       const last=task.runs[0],state=task.paused?l('Paused','На паузе'):last?.error?l('Last run failed','Последний запуск не удался'):l('Next: ','Далее: ')+relativeTime(task.nextRunAt);
       const description=[scheduleText(task.schedule,ru),state,task.unread?l('New run','Новый запуск'):''].filter(Boolean).join(' · ');
       return <div key={task.id} className="scheduled-task" data-paused={task.paused||undefined} data-unread={task.unread||undefined}>
-        <button type="button" className="scheduled-task-open" aria-pressed={!!last?.sessionId&&last.sessionId===focusId} aria-description={description}
-          title={[task.name,scheduleText(task.schedule,ru),basename(task.cwd),task.paused?l('Paused','На паузе'):l('Next run ','Следующий запуск ')+fullTime(task.nextRunAt)].join(' · ')} onClick={()=>open(task)}
+        <button type="button" className="scheduled-task-open" aria-pressed={focusedTask?.id===task.id} aria-description={description}
+          title={[task.name,scheduleText(task.schedule,ru),basename(task.cwd),task.paused?l('Paused','На паузе'):l('Next run ','Следующий запуск ')+fullTime(task.nextRunAt)].join(' · ')} onClick={()=>onOpenChat(taskSession(task))}
           onContextMenu={e=>{e.preventDefault();setMenu({task,x:e.clientX,y:e.clientY});}}>
           <span className="scheduled-task-icon"><Clock3 size={16} aria-hidden="true"/>{task.unread&&<span className="scheduled-task-dot" aria-hidden="true"/>}</span>
           <span><strong>{task.name}</strong><small>{scheduleText(task.schedule,ru)} · {state}</small></span>
@@ -112,9 +128,9 @@ export function ScheduledTaskList({connection,online,focusId,sessions,onOpenChat
     {removing&&<ScheduleDialog label={l('Delete scheduled task','Удалить запланированную задачу')} onClose={()=>setRemoving(undefined)}>
       <h2>{l('Delete scheduled task','Удалить запланированную задачу')}</h2>
       <p><strong>{removing.name}</strong></p>
-      <p className="muted">{l('No new runs will start. Chats from earlier runs stay in the chat list.','Новые запуски не начнутся. Чаты прошлых запусков останутся в списке.')}</p>
+      <p className="muted">{l('Deleting this schedule also removes its run chats.','Вместе с расписанием будут удалены чаты его запусков.')}</p>
       <div className="bulk-dialog-actions"><button type="button" className="secondary" onClick={()=>setRemoving(undefined)}>{l('Cancel','Отмена')}</button>
-        <button type="button" className="primary danger" onClick={()=>{const id=removing.id;setRemoving(undefined);setTasks(old=>old.filter(item=>item.id!==id));void act('/scheduled-tasks/'+id+'/delete');}}>{l('Delete','Удалить')}</button></div>
+        <button type="button" className="primary danger" onClick={()=>{const id=removing.id;setRemoving(undefined);void act('/scheduled-tasks/'+id+'/delete').then(deleted=>{if(deleted)onDeleted(id);});}}>{l('Delete','Удалить')}</button></div>
     </ScheduleDialog>}
   </section>;
 }

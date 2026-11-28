@@ -1,14 +1,14 @@
 import {useSyncExternalStore} from 'react';
 /** How Enter behaves in the composer and how long an approval waits. Stored per device. */
 export type ApprovalTimeout=0|10|60;
-type Stored={enterSends?:boolean;approvalTimeout?:ApprovalTimeout};
+type Stored={showTokenStats?:boolean;enterSends?:boolean;approvalTimeout?:ApprovalTimeout};
 const key='pocket-code-composer',event='pocket-composer-preferences';
 let cache:{raw:string|null;value:Stored}={raw:null,value:{}};
 function read():Stored{
   let raw:string|null=null;try{raw=localStorage.getItem(key);}catch{/* Defaults apply. */}
   if(raw===cache.raw)return cache.value;
   let value:Stored={};
-  try{const parsed=JSON.parse(raw||'{}');value={...(typeof parsed.enterSends==='boolean'?{enterSends:parsed.enterSends}:{}),...([0,10,60].includes(parsed.approvalTimeout)?{approvalTimeout:parsed.approvalTimeout}:{})};}catch{/* Defaults apply. */}
+  try{const parsed=JSON.parse(raw||'{}');value={...(typeof parsed.showTokenStats==='boolean'?{showTokenStats:parsed.showTokenStats}:{}),...(typeof parsed.enterSends==='boolean'?{enterSends:parsed.enterSends}:{}),...([0,10,60].includes(parsed.approvalTimeout)?{approvalTimeout:parsed.approvalTimeout}:{})};}catch{/* Defaults apply. */}
   cache={raw,value};return value;
 }
 function subscribe(listener:()=>void){window.addEventListener(event,listener);window.addEventListener('storage',listener);return()=>{window.removeEventListener(event,listener);window.removeEventListener('storage',listener);};}

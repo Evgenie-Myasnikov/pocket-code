@@ -208,3 +208,68 @@ test('a plan chat whose last run failed before it had a chat opens and says why'
  await page.waitForTimeout(1500);
  expect(await page.locator('.desktop-empty').count()).toBe(0);await expect(page.locator('.plan-chat-empty')).toContainText('The last run failed: Claude Code process exited with code 1');
 });
+
+test('switching between an empty plan, a failed plan with an earlier answer and a regular draft keeps each view separate',async({page})=>{
+  const idle={...briefing,runs:[],unread:false};
+  const failed={...briefing,id:'34343434-3434-4343-8343-343434343434',name:'Evening digest',
+    runs:[{id:'56565656-5656-4565-8565-565656565656',at:Date.now(),error:'Synthetic run failed'},...briefing.runs]};
+  await scheduledHost(page,[idle,failed]);
+  await desktop(page);
+  const regular=page.locator('.desktop-sessions>button').first(),input=page.locator('.desktop-chat-host textarea').first();
+  await regular.click();
+  await input.fill('Unsent regular draft');
+  const plans=page.locator('.scheduled-task-open');
+  await plans.first().click();
+  await expect(page.locator('.plan-chat-empty')).toContainText('No run yet');
+  await expect(plans.first()).toHaveAttribute('aria-pressed','true');
+  await plans.last().click();
+  await expect(page.locator('.plan-chat-empty')).toContainText('Synthetic run failed');
+  await expect(plans.last()).toHaveAttribute('aria-pressed','true');
+  await expect(page.locator('.composer-area')).toBeHidden();
+  await regular.click();
+  await expect(input).toHaveValue('Unsent regular draft');
+  const calls=await page.evaluate(()=>(window as any).desktopCalls.map((c:any)=>c.endpoint));
+  expect(calls).not.toContain('/jobs/'+idle.id);
+  expect(calls).not.toContain('/jobs/'+failed.id);
+});
+
+test('an open plan follows the first run and remains read-only when the library refreshes',async({page})=>{
+  await scheduledHost(page,[{...briefing,runs:[],unread:false}]);
+  await desktop(page);
+  await page.locator('.scheduled-task-open').click();
+  await expect(page.locator('.plan-chat-empty')).toBeVisible();
+  await page.evaluate(()=>{
+    const task=(window as any).scheduledTasks[0];
+    task.runs=[{id:'55555555-5555-4555-8555-555555555555',at:Date.now(),sessionId:'beta'}];
+    task.unread=true;
+    window.dispatchEvent(new Event('pocket-scheduled-tasks'));
+  });
+  await expect(page.locator('.conversation-inner')).toContainText('Garden documentation');
+  await expect(page.locator('.desktop-chat-host header h1')).toHaveText(briefing.name);
+  await expect(page.locator('.composer-area')).toBeHidden();
+  await expect(page.locator('.scheduled-task-dot')).toHaveCount(0);
+});
+
+test('a live plan keeps its own reply when switching back from a regular chat',async({page})=>{
+  const id='12121212-1212-4121-8121-121212121212';
+  await scheduledHost(page,[{...briefing,provider:'codex',runs:[{id,at:Date.now()}]}]);
+  await page.addInitScript(id=>{
+    (window as any).testChatRowsBy={codex:[],copilot:[],gemini:[]};
+    (window as any).testRuns=[{id,provider:'codex',cwd:'C:\\Demo\\Atlas',status:'running',startedAt:Date.now(),
+      baseMessageCount:0,approvals:[],revision:1,partial:'',messages:[{id:'u',role:'user',blocks:[{type:'text',text:'Scheduled review'}]}]}];
+  },id);
+  await desktop(page);
+  const plan=page.locator('.scheduled-task-open'),view=page.locator('.desktop-chat-host .conversation-inner');
+  await plan.click();
+  await expect(view).toContainText('Scheduled review');
+  await page.getByRole('button',{name:/claude · Interface review/}).click();
+  await expect(view).toContainText('The responsive layout is ready.');
+  await page.evaluate(()=>{
+    const job=(window as any).testRuns[0];
+    job.sessionId='scheduled-session';job.revision++;job.messages.push({id:'a',role:'assistant',blocks:[{type:'text',text:'Scheduled result'}]});
+  });
+  await expect(view).not.toContainText('Scheduled result');
+  await plan.click();
+  await expect(view).toContainText('Scheduled result');
+  await expect(page.locator('.composer-area')).toBeHidden();
+});

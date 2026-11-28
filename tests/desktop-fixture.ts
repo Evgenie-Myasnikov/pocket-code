@@ -21,6 +21,7 @@ export async function desktop(page:Page, initialState: {online?:boolean;statusCo
    if(/^\/(claude|codex|copilot)\/usage$/.test(p)&&(window as any).testUsage){const value=(window as any).testUsage[p.split('/')[1]];if(value)reply(id,{...value,checkedAt:Date.now()});else listeners.forEach(listener=>listener({data:{id,error:'Usage unavailable',status:503}}));return;}
    if(p==='/chat-library/erasures'){reply(id,(window as any).testErasures||{});return;}
    if(p==='/task-text/plan/providers'){reply(id,(window as any).testPlanCatalog||{});return;}
+   if(p.endsWith('/provider-events')){reply(id,(window as any).testProviderEvents?.(p,url.searchParams)||{rows:[],previous:null});return;}
    if(p.endsWith('/generation')){
      const read=(window as any).testSessionGeneration;
      void Promise.resolve(read?read(p.split('/')[2],url.searchParams):{}).then(value=>reply(id,value));return;
@@ -68,7 +69,7 @@ export async function desktop(page:Page, initialState: {online?:boolean;statusCo
    if(p==='/uploads'){reply(id,{id:(window as any).uniqueUploads?crypto.randomUUID():'pasted-image',name:message.data.name,size:atob(message.data.base64||'').length||100});return;}
    if(p==='/activity'){reply(id,(window as any).testActivity||[]);return;}
    if(p==='/task-notifications'){reply(id,{items:[],unread:0});return;}
-   if(p==='/jobs'&&action==='write'){const run={...message.data,provider:message.data.provider||'claude',sessionId:message.data.sessionId||'alpha',status:'running',messages:[],partial:'Working on your request',approvals:[],revision:1,startedAt:Date.now(),baseMessageCount:0};(window as any).testRuns=[run];reply(id,run);return;}
+   if(p==='/jobs'&&action==='write'){const run={...message.data,provider:message.data.provider||'claude',sessionId:message.data.sessionId||((window as any).delaySessionId?undefined:'alpha'),status:'running',messages:[],partial:'Working on your request',approvals:[],revision:1,startedAt:Date.now(),baseMessageCount:0};(window as any).testRuns=[run];reply(id,run);return;}
    if(p==='/chat-library/projects'){if(message.data)(window as any).attachedProjects=[...new Set([...((window as any).attachedProjects||[]),message.data.cwd])];reply(id,message.data?{cwd:message.data.cwd}:((window as any).attachedProjects||[]));return;}
    if(/^\/sessions\/[^/]+\/manage$/.test(p)){
      const key=message.data.provider+':'+p.split('/')[2],erase=message.data.action==='erase';

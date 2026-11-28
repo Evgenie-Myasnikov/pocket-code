@@ -68,10 +68,9 @@
 :root[data-chat-align=left] .chat-canvas .composer-area{align-self:flex-start;margin-left:0;margin-right:auto}
 :root[data-chat-align=right] .chat-canvas .composer-area{align-self:flex-end;margin-left:auto;margin-right:0}
 
-/* Glass has a quiet dark contour, without a luminous rim. */
+/* Match the composer contour to the surrounding panels. */
 :root[data-theme][data-theme] .chat-canvas .prompt-composer.assistant-composer.assistant-composer{
- border-color:transparent;background-image:none;
- box-shadow:inset 0 1px 6px color-mix(in srgb,var(--panel) 65%,transparent),0 10px 28px var(--shadow-soft);
+ border:1px solid var(--line);background-image:none;box-shadow:none;
 }
 :root[data-theme][data-theme] .chat-canvas .prompt-composer.assistant-composer::after{display:none}
 :root[data-chat-align] .chat-canvas :is(.conversation-inner,.composer-area){width:100%;max-width:900px;box-sizing:border-box}

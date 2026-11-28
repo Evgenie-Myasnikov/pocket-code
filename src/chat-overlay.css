@@ -36,3 +36,16 @@
   .chat-overlay{background:Canvas}
 }
 
+
+/* Fade the scrolled content before it meets the composer. Controls remain opaque and interactive. */
+@media not (forced-colors:active){
+ .workspace.chat-canvas[data-composer-fade]>.conversation{
+   --fade-end:calc(100% - var(--chat-fade-inset,var(--chat-overlay-bottom)));
+   --fade-depth:clamp(18px,4vh,40px);
+   --composer-mask:linear-gradient(to bottom,var(--mask-solid) calc(var(--fade-end) - var(--fade-depth)),transparent var(--fade-end));
+   -webkit-mask-image:var(--composer-mask);mask-image:var(--composer-mask);
+ }
+ .workspace.chat-canvas[data-composer-fade]>.conversation>.conversation-inner{
+   padding-bottom:calc(var(--chat-overlay-bottom) + var(--fade-depth) + 8px);
+ }
+}

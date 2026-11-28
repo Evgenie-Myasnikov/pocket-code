@@ -4,7 +4,7 @@ if(-not ('PocketCodeOwnedHost' -as [type])){Add-Type -Path (Join-Path $PSScriptR
 $node=(Get-Command node.exe -ErrorAction Stop).Source
 $owner=$null
 try {
-    $owner=[PocketCodeOwnedHost]::Start($node,'--import tsx server/index.ts',$RuntimeDirectory)
+    $owner=[PocketCodeOwnedHost]::Start($node,'--experimental-sqlite --import tsx server/index.ts',$RuntimeDirectory)
     $currentProcessId=$owner.ProcessId
     $missingSince=$null
     while($owner.ActiveCount -gt 0){

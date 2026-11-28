@@ -10,7 +10,7 @@
 :root[data-theme][data-theme] .conversation-inner .subagent-inline>summary{
   display:flex;align-items:center;justify-content:flex-start;gap:8px;min-height:0;margin:0;padding:0;
   border:0;background:transparent;box-shadow:none;
-  font-family:var(--font-chat,inherit);font-size:var(--chat-font-size,14px);font-weight:var(--fw-regular);line-height:1.45;color:var(--muted);text-align:left;
+  font-family:var(--transcript-font,var(--font-chat));font-size:var(--chat-font-size,14px);font-weight:var(--fw-regular);line-height:1.45;color:var(--muted);text-align:left;
 }
 :root[data-theme][data-theme] .conversation-inner :is(.activity-row,.edit-activity){margin:0;padding:0;border:0;background:transparent;box-shadow:none}
 :root[data-theme][data-theme] .conversation-inner :is(.activity-row,.edit-activity)>summary:hover,
@@ -46,3 +46,17 @@
 .message .tool-card .tool-file-preview{display:grid;gap:.35em;margin:0;padding:0;border:0}
 .message .tool-card .tool-file-preview pre{margin:0}
 .message .tool-card .tool-file-preview .tool-output-more{justify-self:start}
+
+:root[data-theme][data-theme] .conversation-inner .tool-card:is(.command-row,[data-command-history=true]){
+ border:1px solid var(--line);border-radius:var(--ui-radius-control);padding:.2em .55em;
+ margin-inline-start:calc(-.55em - 1px);
+}
+
+.provider-events{margin-block:var(--space-2);font-size:var(--chat-font-size);color:var(--muted)}
+.provider-events summary,.provider-events button{cursor:pointer}
+.provider-events ol{list-style:none;padding:0;margin:.5em 0;max-height:18em;overflow:auto;overscroll-behavior:contain}
+.provider-events li{display:grid;grid-template-columns:auto minmax(0,1fr);gap:1em;padding:.25em .5em;border-bottom:1px solid var(--line)}
+.provider-events time,.provider-events code{font-family:var(--font-chat-code);font-size:.92em}
+.provider-events code{color:var(--text);overflow-wrap:anywhere}
+.provider-events small{display:block;overflow-wrap:anywhere}
+.provider-events button{font:inherit;color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:var(--ui-radius-control);padding:.25em .65em}

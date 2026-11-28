@@ -1,3 +1,4 @@
+import {eventLabel,type EventSink} from './provider-events.js';
 import {spawn,execFile,type ChildProcess} from 'node:child_process';
 import {randomUUID,createHash} from 'node:crypto';
 import {access,readdir,readFile,stat,rm,open} from 'node:fs/promises';
@@ -125,6 +126,7 @@ export const projectHash=(root:string)=>createHash('sha256').update(root).digest
 type Listed={file:string;mtime:number;sessionId:string;cwd:string;summary:string;hash?:string};
 
 export class GeminiService{
+  recordEvent?:EventSink;
   recordGeneration?:(job:JobView)=>void;
   private runs=new Map<string,Run>();private closed=false;private configuredRoots:string[];
   private files=new Map<string,Listed>();
@@ -264,6 +266,7 @@ export class GeminiService{
     const flushText=()=>{if(text){run.view.messages.push({id:textId,role:'assistant',blocks:[{type:'text',text}]});text='';textId=randomUUID();}run.view.partial='';};
     const handle=(event:any)=>{
       if(run.view.status!=='running'||!event||typeof event!=='object')return;
+      if(typeof event.type==='string')this.recordEvent?.(run.view,event.type,eventLabel(event.role,event.tool_name,event.status,event.severity,event.delta===true?'delta':undefined,event.type==='error'?event.message:undefined));
       if(event.type==='init'&&typeof event.session_id==='string'&&event.session_id!==run.view.sessionId){run.view.sessionId=event.session_id;}
       else if(event.type==='message'&&event.role==='assistant'&&typeof event.content==='string'){if(event.delta){text+=event.content;run.view.partial=text;}else{text=event.content;flushText();}}
       else if(event.type==='tool_use'&&typeof event.tool_id==='string'){flushText();const message:ChatMessage={id:'gemini-tool:'+event.tool_id,role:'assistant',blocks:[{type:'tool_use',id:event.tool_id,name:String(event.tool_name||'tool'),input:event.parameters??{}}]};tools.set(event.tool_id,message);run.view.messages.push(message);}

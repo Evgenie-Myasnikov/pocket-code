@@ -63,3 +63,16 @@
 /* The words of the transcript can be selected and copied: answers, the person's messages, reasoning, commands and their output, code, files and questions. Buttons stay out of it. */
 :root .chat-canvas .conversation :is(.markdown,.markdown *,.user-message-content,.user-message-content *,.reasoning-content,.reasoning-content *,.tool-command,.tool-output,.tool-file-preview,.tool-file-preview *,.question-activity,.question-activity *,.activity-details,.activity-details *,.edit-live-snippet,.edit-diff,.edit-diff *){user-select:text;-webkit-user-select:text}
 :root .chat-canvas .conversation :is(button,[role=button],summary,.edit-sign,.edit-line-number,.copy-button,.message-actions *){user-select:none;-webkit-user-select:none}
+
+/* Prompt and reply share a reading column. The prompt marker remains outside selectable text. */
+:root[data-theme] .chat-canvas article.message.user:has(.user-message-content){
+ align-items:stretch;width:100%;margin:var(--space-3) 0 var(--chat-block-gap,4px);
+}
+:root[data-theme][data-palette] .chat-canvas .conversation-inner article.message.user .user-message-content{
+ position:relative;box-sizing:border-box;padding:.45em .75em .45em 2em;
+ border:1px solid var(--line);border-radius:var(--ui-radius-control);background:var(--panel);color:var(--text);
+}
+.chat-canvas .user-message-content::before{
+ content:'›' / '';position:absolute;inset-block-start:.45em;inset-inline-start:.7em;
+ color:var(--muted);font-family:var(--font-chat-code);user-select:none;pointer-events:none;
+}

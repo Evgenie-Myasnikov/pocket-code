@@ -14,6 +14,7 @@ for(const account of [undefined,'synthetic-custom']){
   test((account?'Configured Claude Code account':'Claude')+' streams a decoded Write before commit without modifying the transcript',async()=>{
     const source=new PassThrough({objectMode:true});
     const jobs=new Jobs((()=>source) as any);
+    const kinds:string[]=[];jobs.recordEvent=(_job,kind)=>kinds.push(kind);
     const id='fixture';
     const read=()=>jobs.view(jobs.get(id));
     try{
@@ -25,6 +26,7 @@ for(const account of [undefined,'synthetic-custom']){
       source.write(delta(0,'{"file_path":"child","content":"child only"}','child-agent'));
       source.write(delta(0,'{"metadata":{"content":"private argument"},"file_path":"sample.ts","content":"first\\n'));
       await waitFor(()=>Boolean(read().writePreviews));
+      assert.deepEqual(kinds.slice(0,6),['system',...Array(5).fill('stream_event')]);
       assert.deepEqual(read().writePreviews,[{id:'writing',tool:'Write',path:'sample.ts',content:'first\n',totalBytes:6,totalLines:1}]);
       const revision=read().revision, messagesRevision=read().messagesRevision;
       assert.equal(typeof messagesRevision,'number');

@@ -154,9 +154,9 @@ public static class DesktopReadPolicy {
         if(path=="/scheduled-tasks")return true;
         if(Regex.IsMatch(path,@"^/(activity/events|task-runs(?:/[a-f0-9-]+(?:/(checks|result|board|review))?)?|miro/(status|items))$"))return true;
         return Regex.IsMatch(path,@"^/boards/[a-f0-9-]+$")||Regex.IsMatch(path,@"^/(custom-providers|custom-providers/[a-f0-9-]+/(models|history)|health|project-board|project-board/mcp|project-board/mcp/status|project-board/views|project-board/live|project-board/backups|project-board/chat|engine-updates/claude|project-board/image|repository-boards|repository-board|board-snapshots|pairing-role|devices|providers|provider-connections|projects|sessions|jobs|activity|task-notifications|board-notifications|workspaces|boards|codex/usage|claude/usage|claude/models|copilot/usage|updates/status|updates/latest|review|review/availability|message-attachment|project-artifact|document-projects|project-docs|project-rules|project-doc|files|file)$")||
-            Regex.IsMatch(path,@"^/sessions/[A-Za-z0-9_%.-]+/(messages|subagents|generation)$")||
+            Regex.IsMatch(path,@"^/sessions/[A-Za-z0-9_%.-]+/(messages|subagents|generation|provider-events)$")||
             Regex.IsMatch(path,@"^/sessions/[A-Za-z0-9_%.-]+/subagents/[A-Za-z0-9_%.-]+/messages$")||
-            Regex.IsMatch(path,@"^/jobs/[A-Za-z0-9_-]+$");
+            Regex.IsMatch(path,@"^/jobs/[A-Za-z0-9_-]+(?:/provider-events)?$");
     }
 }
 /// <summary>A host or transport failure: preserve HTTP status without exposing transport exception text.</summary>

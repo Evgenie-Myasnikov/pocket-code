@@ -59,3 +59,57 @@ test('the board has no side chat: a chat starts at a point, attaches the nearest
   await chat.getByRole('button',{name:'Remove',exact:true}).click();
   await expect(chat).toHaveCount(0);await expect(pin).toHaveCount(0);
 });
+
+test('a point chat restores its own draft after collapse and sends the attached card snapshot',async({page})=>{
+  await openBoard(page);
+  await page.locator('.react-flow__pane').click({button:'right',position:{x:420,y:150}});
+  await page.getByRole('menuitem',{name:'Chat here',exact:true}).click();
+  const chat=page.getByRole('region',{name:'Chat on the board'}),input=chat.getByRole('textbox').first();
+  expect((await input.boundingBox())!.width).toBeGreaterThan(160);
+  await input.fill('Review this card');
+  await chat.getByRole('button',{name:'Collapse chat'}).click();
+  await page.getByRole('button',{name:/^Open chat:/}).click();
+  await expect(input).toHaveValue('Review this card');
+  await input.press('Enter');
+  await expect.poll(()=>page.evaluate(()=>(window as any).desktopCalls.filter((c:any)=>c.endpoint==='/jobs'&&c.action==='write').length)).toBe(1);
+  const snapshot=await page.evaluate(()=>{
+    const calls=(window as any).desktopCalls;
+    const file=calls.find((c:any)=>c.endpoint==='/uploads'&&c.data.name==='Board selection.txt');
+    return file?atob(file.data.base64):'';
+  });
+  expect(snapshot).toContain('Synthetic near card');
+  expect(snapshot).not.toContain('Synthetic distant card');
+});
+
+test('a chat opened near the bottom right has its header and input inside the canvas',async({page})=>{
+  await page.addInitScript(()=>localStorage.setItem('pocket-code-composer',JSON.stringify({showTokenStats:false})));
+  await openBoard(page);
+  const pane=page.locator('.react-flow__pane'),bounds=(await pane.boundingBox())!;
+  await pane.click({button:'right',position:{x:bounds.width-40,y:bounds.height-64}});
+  await page.getByRole('menuitem',{name:'Chat here',exact:true}).click();
+  const chat=page.getByRole('region',{name:'Chat on the board'});
+  await expect(chat.getByRole('textbox').first()).toBeVisible();
+  await expect(chat.getByRole('group',{name:'Token usage'})).toHaveCount(0);
+  const box=(await chat.boundingBox())!;
+  expect(box.x+box.width).toBeLessThanOrEqual(bounds.x+bounds.width+1);
+  expect(box.y+box.height).toBeLessThanOrEqual(bounds.y+bounds.height+1);
+});
+
+test('collapsing a point chat before the provider assigns a session keeps the running turn',async({page})=>{
+  await openBoard(page);
+  await page.evaluate(()=>{(window as any).delaySessionId=true;});
+  await page.locator('.react-flow__pane').click({button:'right',position:{x:420,y:150}});
+  await page.getByRole('menuitem',{name:'Chat here',exact:true}).click();
+  const chat=page.getByRole('region',{name:'Chat on the board'}),input=chat.getByRole('textbox').first();
+  await input.fill('Inspect the card');await input.press('Enter');
+  await expect(chat.locator('header strong')).toHaveText('Inspect the card');
+  await chat.getByRole('button',{name:'Collapse chat'}).click();
+  await page.evaluate(()=>{
+    const run=(window as any).testRuns[0];
+    run.sessionId='point-session';run.messages=[{id:'answer',role:'assistant',blocks:[{type:'text',text:'Card inspected.'}]}];
+    run.revision++;
+  });
+  await page.getByRole('button',{name:/^Open chat:/}).click();
+  await expect(chat.locator('.conversation-inner')).toContainText('Card inspected.');
+  await expect.poll(()=>page.evaluate(()=>Object.keys(localStorage).filter(k=>k.startsWith('pocket.boardPointChats:')).flatMap(k=>JSON.parse(localStorage.getItem(k)!)).map(c=>c.session?.sessionId))).toContain('point-session');
+});

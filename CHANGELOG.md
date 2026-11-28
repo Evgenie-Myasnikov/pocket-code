@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+- 2026-11-28 — Chats expose a chronological provider-event journal for runs received by the PC host. Claude, Codex, Copilot and Gemini adapters record event types and selected status details, including unfamiliar event types. Earlier pages survive host restart; history erasure removes the associated events. The journal opens inside the conversation alongside the existing changed-file list and docked diff. Older external conversations have no recorded events.
+
+### Bug Fixes
+
+- 2026-11-28 — Scheduled chats follow their latest run across provider switches and keep the task title, failure message and read-only view. Pinned board chats send the attached cards, restore a collapsed draft and reconnect to a run awaiting its session ID. Chat windows fit near canvas edges. The shared transcript uses a console-style prompt and command rows, a themed composer border and a transcript opacity fade that follows the height of the input. Chat settings can hide token statistics across chat views.
+  - Validation: production build, documentation links, board health and dependency checks passed. All 49 focused Edge scenarios passed, including the event journal alongside the docked file preview. The native read-policy and host checks passed. Full unit run with two workers: 642 passed, five failed, one skipped. The same five failures were present before the changes (engine updates, host packaging, two chain checks and roadmap evidence).
+  - Follow-up: the wider desktop/mobile browser run had 29 failures in 78 scenarios, including obsolete side-chat and navigation expectations. Installed Windows, physical Android and real provider sessions were not tested.
+
 ## [0.29.11](https://github.com/Evgenie-Myasnikov/pocket-code/compare/v0.29.10...v0.29.11) (2026-11-26)
 
 Published [0.29.11](https://github.com/Evgenie-Myasnikov/pocket-code/releases/tag/v0.29.11) from [0b9f3041e1a9ef015dc8b454c5e47f12131ac25a](https://github.com/Evgenie-Myasnikov/pocket-code/commit/0b9f3041e1a9ef015dc8b454c5e47f12131ac25a) on [feature/strata-like-ui](https://github.com/Evgenie-Myasnikov/pocket-code/tree/feature/strata-like-ui); tag v0.29.11 points to that commit. The Android APK, PC host bundle, Windows package and update manifest downloaded from GitHub match the local assets by SHA-256. Android versionCode 166; APK signature matches v0.29.10. The unpacked artifacts passed the privacy audit (794 APK entries, 1210 Windows entries; no source maps).

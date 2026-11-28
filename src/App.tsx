@@ -23,7 +23,6 @@ import {ChatSidePanel,SidePreview,type SidePanelTab} from './ChatSidePanel';
 import {FilePreview} from './Files';
 import {FileWithChanges} from './FileChanges';
 import {SelectionToolbar} from './SelectionToolbar';
-import {EdgeBlur} from './EdgeBlur';
 import type {FileChange} from './turn-changes';
 import {FolderChip} from './FolderChip';
 import {HeaderModelMenu} from './HeaderModelMenu';
@@ -41,6 +40,7 @@ import {ChatComposer} from './ChatComposer';
 import type {MarkdownChainControls} from './MarkdownChainPanel';
 import {withLiveWrites} from './live-write-messages';
 import {uniqueMessages} from './turn-transcript';
+import {ProviderEvents} from './ProviderEvents';
 import {ChatGenerationFooter} from './ChatGenerationFooter';
 import {ProjectFolderPicker} from './ProjectFolderPicker';
 import {TasksPage} from './TasksPage';
@@ -139,7 +139,7 @@ const budgetRangeMessage='Лимит стоимости запроса вне д
 /** A failure that only says the PC cannot be reached; the connection status line already tells it, so screens do not repeat it. */
 const connectivityError=(error:unknown)=>{const problem=(error as {problem?:string}|null)?.problem;return problem==='unreachable'||problem==='tls'||problem==='cleartext'||hostDown(getReachability());};
 const basename = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() || p;
-export type EmbeddedChat={taskDrawer?:HTMLElement;tasksPage?:{initialId?:string;initialRoot?:string;project?:string};onTaskProject?(root:string):void;/** Shown as a provider picker inside a new chat; the host switches provider and keeps the new chat. */onProvider?(value:WorkspaceProvider):void;/** Rules and changelog of the chat's folder open in the host window. */onDocuments?(kind:'rules'|'changelog',root:string):void;/** Opens a section of the PC window's Settings (Providers holds API connections and the local model). */onOpenSettings?(section:'providers'):void;onOpenTasks?(initialId?:string,owner?:MarkdownChainScope):void;onTaskDraft?(root:string,prompt?:string):void;taskDraft?:{root:string;prompt:string};onTaskDraftUsed?():void;draftStore?:Map<string,Map<string,ChatDraft>>;onTaskProvider?(provider:WorkspaceProvider):void;activity?:ActivityFeed;visible?:boolean;connection:Connection;provider:WorkspaceProvider;session?:Session;cwd:string;jobId?:string;boardSelection?:BoardSelection|null;boardChat?:BoardChat;draft?:string;onBoard?(target:BoardNoticeTarget):void;onRevealBoardSelection?(target:BoardRevealTarget):void;onCreated?(session:Session,job:JobView):void;onNewBoardChat?(target:BoardChat):void;onBack():void};
+export type EmbeddedChat={pointChat?:{id:string;boardId:string;account:string;modelAction:React.ReactNode;onAccepted(job:JobView,summary:string):void};taskDrawer?:HTMLElement;tasksPage?:{initialId?:string;initialRoot?:string;project?:string};onTaskProject?(root:string):void;/** Shown as a provider picker inside a new chat; the host switches provider and keeps the new chat. */onProvider?(value:WorkspaceProvider):void;/** Rules and changelog of the chat's folder open in the host window. */onDocuments?(kind:'rules'|'changelog',root:string):void;/** Opens a section of the PC window's Settings (Providers holds API connections and the local model). */onOpenSettings?(section:'providers'):void;onOpenTasks?(initialId?:string,owner?:MarkdownChainScope):void;onTaskDraft?(root:string,prompt?:string):void;taskDraft?:{root:string;prompt:string};onTaskDraftUsed?():void;draftStore?:Map<string,Map<string,ChatDraft>>;onTaskProvider?(provider:WorkspaceProvider):void;activity?:ActivityFeed;visible?:boolean;connection:Connection;provider:WorkspaceProvider;session?:Session;cwd:string;jobId?:string;boardSelection?:BoardSelection|null;boardChat?:BoardChat;draft?:string;onBoard?(target:BoardNoticeTarget):void;onRevealBoardSelection?(target:BoardRevealTarget):void;onCreated?(session:Session,job:JobView):void;onNewBoardChat?(target:BoardChat):void;onBack():void};
 function focusLatestMessage(transcript: HTMLElement) {
   const latest = transcript.querySelector<HTMLElement>('.conversation-inner > article.message:last-of-type');
   const target = latest ?? transcript.querySelector<HTMLElement>('.conversation-inner');
@@ -254,7 +254,7 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
   const composerPreferences=useComposerPreferences();
   const claudeCatalog=useClaudeModels(demo?null:connection,provider,cwd);
   // A custom provider runs this Claude agent with its own URL, key and model catalog.
-  const selectedAccount=useCustomAccount(),customAccount=embedded?.taskDrawer?(embedded.session?.account||''):selectedAccount,account=provider==='claude'&&!demo?customAccount:'',customModels=useCustomModels(demo?null:connection,account);
+  const selectedAccount=useCustomAccount(),customAccount=embedded?.pointChat?.account??(embedded?.taskDrawer?(embedded.session?.account||''):selectedAccount),account=provider==='claude'&&!demo?customAccount:'',customModels=useCustomModels(demo?null:connection,account);
   // A chat through an API connection or a local model does not use the Claude sign-in: only the PC has to answer.
   const canRun = !unreachable && !!connection && (!embedded||connected) && (!!account || providerInfo?.available === true && providerInfo.authenticated !== false) && !connection?.workspaceId;
   const claudeDefaultModel=claudeCatalog.models.find(item=>item.isDefault)?.id||'sonnet';
@@ -289,7 +289,7 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
   useBackAction(()=>{if(readingMode)toggleReadingMode(false);else setTab('workspace');return true;},30,Boolean(!embedded&&boardChat?.context&&tab==='chats'&&mobileChat));
   const drafts=useRefForWorkspace<Map<string,ChatDraft>|null>(null);
   if(embedded?.draftStore){
-    const key=JSON.stringify([cacheScope,provider,account]);
+    const key=JSON.stringify([cacheScope,provider,account,embedded.pointChat?.id]);
     if(!embedded.draftStore.has(key))embedded.draftStore.set(key,new Map());
     drafts.current=embedded.draftStore.get(key)!;
   }else if(!drafts.current)drafts.current=new Map();
@@ -306,7 +306,7 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
   const rememberDraft=()=>{if(embedded&&!embeddedDraftReady.current)return;drafts.current!.set(currentDraftKey(),{text:draft,attachments});};
   const drawerDraft=useRef(rememberDraft);
   drawerDraft.current=rememberDraft;
-  useEffect(()=>()=>{if(embedded?.taskDrawer)drawerDraft.current();},[embedded?.taskDrawer]);
+  useEffect(()=>()=>{if(embedded?.draftStore)drawerDraft.current();},[embedded?.draftStore]);
   const restoreDraft=(key:string)=>{const value=drafts.current!.get(key);setDraft(value?.text||'');setAttachments(value?.attachments||[]);};
   function openActivity(item:ActivityItem){
     if(!connection||busy||uploading)return;
@@ -673,8 +673,13 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
   }
   useEffect(()=>{if(!boardChat?.conversation||!job)return;try{// The host learns the board's current chat as soon as its session exists, so other devices resume this one.
       if(attachBoardConversation(boardChat.conversation,provider,job.sessionId,job.id)&&boardChat.context&&connection&&job.sessionId&&!job.sessionId.startsWith('pending-'))void boardConversationHost(connection).write(boardChat.root,boardChat.boardId,{provider:boardProvider(provider),sessionId:job.sessionId},boardChatLane(provider,account));}catch{setError(t('Не удалось сохранить привязку чата доски.'));}},[boardChat?.conversation?.key,boardChat?.conversation?.generation,provider,job?.id,job?.sessionId]);
-  useEffect(()=>{if(embedded&&!embedded.session&&job?.sessionId&&(!boardChat?.conversation||currentBoardConversation(boardChat.conversation)))embedded.onCreated?.({sessionId:job.sessionId,cwd:job.cwd,summary:job.messages.find(m=>m.role==='user')?.blocks.find(b=>b.type==='text')?.text||'New',lastModified:job.startedAt,...(job.account?{account:job.account}:{})},job);},[job?.sessionId]);
+  useEffect(()=>{if(embedded&&(!embedded.session||embedded.pointChat&&embedded.session.sessionId==='pending-'+job?.id)&&job?.sessionId&&(!boardChat?.conversation||currentBoardConversation(boardChat.conversation)))embedded.onCreated?.({sessionId:job.sessionId,cwd:job.cwd,summary:job.messages.find(m=>m.role==='user')?.blocks.find(b=>b.type==='text')?.text||embedded.session?.summary||'New',lastModified:job.startedAt,...(job.account?{account:job.account}:{})},job);},[job?.sessionId]);
   const embeddedTarget=embedded?.session?.sessionId||'new:'+embedded?.cwd;
+  // A pause, edit or failed retry can change the plan while its placeholder ID stays the same.
+  useEffect(()=>{
+    const plan=embedded?.session;
+    if(plan?.scheduled)setSelected(old=>old?.sessionId===plan.sessionId?plan:old);
+  },[embedded?.session]);
   const embeddedOpened=useRef<string|null>(null);
   const [readyChatTarget,setReadyChatTarget]=useState<string>();
   useEffect(()=>{if(!embedded||!health||!connection||busy||uploading||embeddedOpened.current===embeddedTarget)return;embeddedOpened.current=embeddedTarget;
@@ -763,7 +768,7 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
           const cacheSnapshot=shareSnapshot(cachedSessions,scopedSessions.slice(0,300));
           if(cacheScope&&cacheSnapshot!==cachedSessions)writeChatCache(cacheScope,provider,'sessions',cacheSnapshot);
           cachedSessions=cacheSnapshot;
-          setSessions(old=>shareSnapshot(old,scopedSessions));if(scopedJobs)setJobs(old=>shareSnapshot(old,scopedJobs));setSelected(old=>old?shareSnapshot(old,scopedSessions.find(item=>item.sessionId===old.sessionId&&(item.account||'')===(old.account||''))||old):null);setNetworkError('');setSessionsLoaded(true);
+          setSessions(old=>shareSnapshot(old,scopedSessions));if(scopedJobs)setJobs(old=>shareSnapshot(old,scopedJobs));setSelected(old=>old&&!old.scheduled?shareSnapshot(old,scopedSessions.find(item=>item.sessionId===old.sessionId&&(item.account||'')===(old.account||''))||old):old);setNetworkError('');setSessionsLoaded(true);
         }
       } catch (e) {if (!cancelled) setNetworkError(connectivityError(e)?'':(e as Error).message);}
     }
@@ -839,7 +844,7 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
         if (cancelled || epoch !== navigation.current || sending.current || paging.current || window!==historyWindow.current || historyExpanded.current&&(fromStart||!nearBottom.current)) return;
         if (data.messages.some(message => message.id === lastAnswer!.id)) {
           setHistory(old=>shareMessages(old,uniqueMessages(data.messages)));setHasMore(data.previous??null);setHistoryError('');setJob(null);
-          setSelected(old => old?.sessionId === completed.sessionId ? old : sessionsNow.current.find(session => session.sessionId === completed.sessionId&&(session.account||'')===(completed.account||'')) || {sessionId:completed.sessionId!,provider,cwd:completed.cwd,summary:t("Текущая задача"),lastModified:completed.startedAt,account:completed.account});
+          setSelected(old => old?.scheduled ? {...old,sessionId:completed.sessionId!} : old?.sessionId === completed.sessionId ? old : sessionsNow.current.find(session => session.sessionId === completed.sessionId&&(session.account||'')===(completed.account||'')) || {sessionId:completed.sessionId!,provider,cwd:completed.cwd,summary:t("Текущая задача"),lastModified:completed.startedAt,account:completed.account});
           return false;
         }
       } catch (error) {if (!cancelled && epoch === navigation.current){clearDeniedHistory(error,completed.sessionId!,true);setHistoryError((error as Error).message);}}
@@ -986,7 +991,7 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
     historyExpanded.current=false;
     // A chat continues with the provider it was started with: the PC's Claude sign-in or its custom provider.
     // Chats opened from a running task, a notification, a board or a new turn arrive without the account: look it up, and keep the current provider when it is unknown.
-    if(provider==='claude'&&!demo){const owner=jobs.find(j=>activeJob&&j.id===activeJob.id||j.sessionId===s.sessionId),listed=sessions.find(x=>x.sessionId===s.sessionId),owned=s.account??(owner?.account||listed?.account||(owner||listed?'':customAccount));s={...s,account:owned};if(owned!==customAccount)setCustomAccount(owned);}
+    if(provider==='claude'&&!demo){const owner=jobs.find(j=>activeJob&&j.id===activeJob.id||j.sessionId===s.sessionId),listed=sessions.find(x=>x.sessionId===s.sessionId),owned=s.account??(owner?.account||listed?.account||(owner||listed?'':customAccount));s={...s,account:owned};if(!embedded?.pointChat&&owned!==customAccount)setCustomAccount(owned);}
     const epoch = ++navigation.current;setSelected(s);projectChosen.current=true;setCwd(s.cwd || health!.roots[0]);setMobileChat(true);setTab('chats');
     const savedPosition:ChatPosition={top:0,window:200,fromStart:false,bottom:true};pendingPosition.current=savedPosition;
     historyWindow.current = savedPosition?.window||200;setHistoryError('');setFromStart(savedPosition?.fromStart||false);setShowScrollActions(savedPosition?!savedPosition.bottom:false);lastScrollTop.current = savedPosition?.top||0;
@@ -1099,7 +1104,8 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
   const draftPrefix=taskDraft?.text?taskDraft.text+'\n\n':'';
   const taskFileInstruction=t('Выполни по порядку задачи из вложенного файла markdown-tasks.md.');
   const taskTextRoom=Math.max(0,100000-draftPrefix.length);
-  const selectionForDraft=matchingBoardSelection(embedded?embedded.boardSelection:boardSelection,connection,cwd,boardChat?.boardId);
+  const selectionBoardId=embedded?.pointChat?.boardId??boardChat?.boardId;
+  const selectionForDraft=matchingBoardSelection(embedded?embedded.boardSelection:boardSelection,connection,cwd,selectionBoardId);
   const taskFileRoom=(taskDraft?.attachments.length||0)+(!newTaskChat&&selectionForDraft?.ids.length?1:0)<10&&taskTextRoom>=taskFileInstruction.length;
   function appendTaskPrompt(prompt:string){
     const draftPrefix=draft?draft+'\n\n':'';
@@ -1135,7 +1141,7 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
   async function send(payload?: {text:string;attachments:Attachment[];boardSelection?:BoardSelection|null;branch?:{sessionId:string|null;history:ChatMessage[]};restore?:boolean}) {
     if(boardMissing)return;
     const text=payload?payload.text:draft,files=[...(payload?payload.attachments:attachments)],ids=files.map(item=>item.id);
-    const selection=matchingBoardSelection(payload?payload.boardSelection:embedded?embedded.boardSelection:boardSelection,connection,cwd,payload?payload.boardSelection?.boardId:boardChat?.boardId);
+    const selection=matchingBoardSelection(payload?payload.boardSelection:embedded?embedded.boardSelection:boardSelection,connection,cwd,payload?payload.boardSelection?.boardId:selectionBoardId);
     async function appendSelection(){
       if(!selection)return;if(ids.length>=10)throw Error(t('Выделению доски нужно одно свободное место для вложения.'));
       const stamp=JSON.stringify([connection?.url,connection?.token,cwd,job?.id,selected?.sessionId,selection.content]);
@@ -1222,6 +1228,7 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
     try {
       const next = await api<JobView>('/jobs', { ...data, id });
       accepted=true;
+      if(!sessionId)embedded?.pointChat?.onAccepted(next,text.slice(0,200));
       if (epoch !== navigation.current) return;
       // Freeze the displayed history before the next turn; the server saves full history independently.
       if(payload?.branch){setHistory(payload.branch.history);setSelected(sessionId?{sessionId,cwd,summary:text.slice(0,200),lastModified:Date.now(),...(account?{account}:{})}:null);setHasMore(null);setBoardChat(null);rememberDraft();if(embedded&&next.sessionId)embedded.onCreated?.({sessionId:next.sessionId,cwd,summary:text.slice(0,200),lastModified:Date.now(),...(next.account?{account:next.account}:{})},next);}
@@ -1308,7 +1315,7 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
   const providerChips=<ProviderPicker connection={connection||undefined} value={provider} onChange={setProvider} disabled={demo||busy||uploading} attention={providerAttention}/>;
   const grouped=visible.reduce<{group:'today'|'yesterday'|'earlier';items:Session[]}[]>((list,session)=>{const group=dayGroup(session.lastModified),last=list.at(-1);if(last?.group===group)last.items.push(session);else list.push({group,items:[session]});return list;},[]);
   const sessionRow=(s:Session)=>{const status=sessionStatus(s.sessionId);return <div className="chat-list-entry" key={s.sessionId}><button data-running={status==='running'||undefined} className={`session-row ${selected?.sessionId === s.sessionId ? 'selected' : ''}`} aria-current={selected?.sessionId===s.sessionId&&mobileChat?'true':undefined} disabled={busy || uploading} key={s.sessionId} onContextMenu={event=>{event.preventDefault();setChatAction({session:s,x:event.clientX,y:event.clientY,running:status==='running'||status==='needs_input'});}} onKeyDown={event=>{if(event.key==='ContextMenu'||event.shiftKey&&event.key==='F10'){event.preventDefault();const r=event.currentTarget.getBoundingClientRect();setChatAction({session:s,x:r.left,y:r.bottom,running:status==='running'||status==='needs_input'});}}} onClick={() => void openSession(s)}>{s.board?<LayoutDashboard size={16} aria-label={t('Чат доски: {0}',s.board.title)}/>:<MessageSquare size={16} />}<div><strong>{s.customTitle || s.summary || t("Без названия")}</strong><small>{s.board?s.board.title+' · ':''}{s.source === 'desktop' ? 'Desktop · ' : ''}{basename(s.cwd || '')}{s.archived ? t(" · Архив") : ''}<span aria-hidden="true">·</span>{status?<ChatRunStatus status={status}/>:<time dateTime={new Date(s.lastModified).toISOString()} title={fullTime(s.lastModified)}>{relativeTime(s.lastModified)}</time>}</small></div></button><ChatListActions session={s} connection={demo?null:connection} provider={provider} jobId={jobs.find(run=>run.sessionId===s.sessionId)?.id} running={status==='running'||status==='needs_input'} disabled={!connection||demo} open={chatAction?.session.sessionId===s.sessionId} onOpen={setChatAction} onClose={()=>setChatAction(null)}/></div>;};
-  return <SidePreview.Provider value={docked?openPreview:null}><AssistantChatProvider connection={connection} messages={outputMessages} partial={job?.partial||''} running={running&&!runUnknown} disabled={demo||!!selected?.readOnly||!!selected?.scheduled||boardMissing} onSend={async text=>{await send({text,attachments:[],boardSelection:matchingBoardSelection(embedded?embedded.boardSelection:boardSelection,connection,cwd,boardChat?.boardId)});}} onBranch={requestBranch} branchDisabled={running||busy||loading||!canRun||!!selected?.readOnly||boardMissing} onStop={stopRun} onDraft={appendDraft}><div className={`app ${boardPane?'has-board-stage':''} ${boardSheet?'board-chat-sheet-open':''} ${embedded?'embedded-chat':''} ${mobileChat||onboardingVisible ? 'show-chat' : ''} ${tabBar?'has-tabbar':''} ${tab==='chats'&&(mobileChat||embedded)?'chat-edge-to-edge':''} ${readingMode&&tab==='chats'?'reading-mode':''}`}>
+  return <SidePreview.Provider value={docked?openPreview:null}><AssistantChatProvider connection={connection} messages={outputMessages} partial={job?.partial||''} running={running&&!runUnknown} disabled={demo||!!selected?.readOnly||!!selected?.scheduled||boardMissing} onSend={async text=>{await send({text,attachments:[],boardSelection:selectionForDraft});}} onBranch={requestBranch} branchDisabled={running||busy||loading||!canRun||!!selected?.readOnly||planned||boardMissing} onStop={stopRun} onDraft={appendDraft}><div className={`app ${boardPane?'has-board-stage':''} ${boardSheet?'board-chat-sheet-open':''} ${embedded?'embedded-chat':''} ${mobileChat||onboardingVisible ? 'show-chat' : ''} ${tabBar?'has-tabbar':''} ${tab==='chats'&&(mobileChat||embedded)?'chat-edge-to-edge':''} ${readingMode&&tab==='chats'?'reading-mode':''}`}>
 
     {readingMode&&tab==='chats' && <button className="icon-button reading-exit" aria-label={t("Выйти из режима чтения")} title={t("Выйти из режима чтения")} onClick={()=>toggleReadingMode(false)}><EyeOff size={20}/></button>}
     <aside className="sidebar">
@@ -1329,7 +1336,7 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
         : !visible.length && <div className="empty-list"><MessageSquare size={32} /><p>{search ? t("Ничего не найдено") : connection ? t("Здесь появятся чаты {0} из разрешённых папок.",engineName) : t('Подключите ПК, чтобы видеть чаты.')}</p>{!connection&&!search&&!demo&&<button className="primary" onClick={()=>setMobileChat(true)}>{t('Подключить компьютер')}</button>}</div>}
       </div></aside>
     {boardPane&&<div className="mobile-board-stage" hidden={tab!=='workspace'&&!boardSheet}><WorkBoards key={JSON.stringify([connection!.url,connection!.token,Boolean(connection!.desktop),connection!.workspaceId||'',personalBoards.selected])} active={tab==='workspace'||boardSheet} revealTarget={boardReveal} onSelection={setBoardSelection} focusTarget={noticeTarget} compactContext local connection={connection!} roots={projectRoots} workspaces={personalBoards} onChat={target=>void launchBoardChat(target)}/></div>}
-    <main hidden={boardPane&&tab==='workspace'} data-run-unknown={runUnknown||undefined} className={`workspace ${chatSurface?'chat-canvas':''}`} onDragOver={event=>{if(boardChat?.context&&event.dataTransfer.types.includes(boardImageMime)){event.preventDefault();event.dataTransfer.dropEffect='copy';}}} onDrop={event=>{if(!connection||!boardChat?.context||!event.dataTransfer.types.includes(boardImageMime))return;event.preventDefault();const image=takeBoardImageDrag(event.dataTransfer,connection,cwd);if(image&&!selected?.readOnly&&!boardMissing)uploadBoardImages([image]);}}>
+    <main hidden={boardPane&&tab==='workspace'} data-composer-fade={chatSurface&&!planned&&!readingMode||undefined} data-run-unknown={runUnknown||undefined} className={`workspace ${chatSurface?'chat-canvas':''}`} onDragOver={event=>{if(boardChat?.context&&event.dataTransfer.types.includes(boardImageMime)){event.preventDefault();event.dataTransfer.dropEffect='copy';}}} onDrop={event=>{if(!connection||!boardChat?.context||!event.dataTransfer.types.includes(boardImageMime))return;event.preventDefault();const image=takeBoardImageDrag(event.dataTransfer,connection,cwd);if(image&&!selected?.readOnly&&!boardMissing)uploadBoardImages([image]);}}>
       {boardSheet&&<BoardChatSheetGrip/>}
       {/* Review must escape the board chat's stacking context and phone sheet clipping.
           Keep it inside the desktop shell to inherit its resizable sidebar width. */}
@@ -1399,6 +1406,9 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
               {visibleOutgoing.files.map(file=><div key={file.id}>{file.name}</div>)}
               <div style={{whiteSpace:'pre-wrap'}}>{visibleOutgoing.text}</div>
             </div></article>}
+            {connection&&!demo&&(job?.id||selected&&!selected.sessionId.startsWith('pending-'))&&
+              <ProviderEvents key={JSON.stringify([connection.url,connection.token,connection.workspaceId,provider,account,selected?.sessionId||job?.id])}
+                connection={connection} provider={provider} jobId={job?.id} sessionId={selected?.sessionId} running={running} visible={chatShown}/>}
             <div ref={bottom} />
           </div>
         </ThreadPrimitive.Viewport>
@@ -1412,7 +1422,6 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
           if(keyboardTrigger)focusLatestMessage(transcript);
           setShowScrollActions(false);
         }}><ArrowDown size={20} aria-hidden="true"/>{unseen>0&&<span className="scroll-latest-count" aria-hidden="true">{unseen>99?'99+':unseen}</span>}</button>}
-        {chatSurface&&!planned&&<EdgeBlur/>}
         <ChatOverlay edge="bottom">
         {/* Hosts without the queue view still report how many follow-ups wait. */}
         {Boolean(job?.pendingInputIds?.length)&&!job?.queued&&<p className="followup-status" role="status">{t(running?"Queued follow-ups: {0}":"Unprocessed follow-ups: {0}",job!.pendingInputIds!.length)}</p>}
@@ -1425,7 +1434,7 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
               label:language==='ru'?'Папка чата':'Chat folder',value:cwd,paths:projects||health.roots,disabled:busy||uploading||demo,
               onChange:(root:string)=>{void api('/chat-library/projects',{cwd:root}).then(()=>{projectChosen.current=true;setCwd(root);window.dispatchEvent(new Event('pocket-chat-project-added'));}).catch(e=>setError(e.message));}
             }:undefined;return folder?<FolderChip {...folder}/>:null;})()}
-          <ChatComposer improveScope={connection&&!connection.workspaceId&&!demo&&cwd&&provider!=='gemini'?{connection,cwd,provider}:undefined} scopeKey={JSON.stringify([cacheScope,account,provider,cwd,job?.sessionId||selected?.sessionId,tab,embedded?.visible])} onRevealBoardSelection={id=>{const selection=matchingBoardSelection(embedded?embedded.boardSelection:boardSelection,connection,cwd,boardChat?.boardId);if(!selection?.ids.includes(id))return;const target={boardId:selection.boardId,root:selection.root,objectId:id,requestId:Date.now()};if(embedded)embedded.onRevealBoardSelection?.(target);else{setBoardReveal(target);setTab('workspace');setMobileChat(true);}}} boardSelection={matchingBoardSelection(embedded?embedded.boardSelection:boardSelection,connection,cwd,boardChat?.boardId)} text={draft} onText={setDraft} label={t("Сообщение {0}",engineName)}
+          <ChatComposer modelAction={embedded?.pointChat?.modelAction} improveScope={connection&&!connection.workspaceId&&!demo&&cwd&&provider!=='gemini'?{connection,cwd,provider}:undefined} scopeKey={JSON.stringify([cacheScope,account,provider,cwd,job?.sessionId||selected?.sessionId,tab,embedded?.visible])} onRevealBoardSelection={id=>{const selection=selectionForDraft;if(!selection?.ids.includes(id))return;const target={boardId:selection.boardId,root:selection.root,objectId:id,requestId:Date.now()};if(embedded)embedded.onRevealBoardSelection?.(target);else{setBoardReveal(target);setTab('workspace');setMobileChat(true);}}} boardSelection={embedded?.pointChat?null:selectionForDraft} text={draft} onText={setDraft} label={t("Сообщение {0}",engineName)}
             placeholder={demo?t("Подключите ПК, чтобы отправлять сообщения"):t("Что нужно сделать?")}
             disabled={demo||selected?.readOnly||boardMissing||Boolean(embedded&&readyChatTarget!==embeddedTarget)} uploading={uploading} busy={busy} stopping={stopping}
             mode={canQueue?'later':running?provider==='codex'?'steer':'queue':'send'} blockedReason={unreachable&&!canQueue&&!demo&&connection?t('Нет связи с ПК · черновик сохранится'):undefined} enterSends={enterSendsPreference(composerPreferences,Boolean(embedded))} keyHint={Boolean(embedded)}
@@ -1435,7 +1444,7 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
             stopLabel={runUnknown?t("Повторить связь"):t("Остановить {0}",engineName)} stopRetry={runUnknown} onStop={running?runUnknown?()=>retryNow():()=>void stopRun():undefined}
             controls={<>{!docked&&embedded?.onProvider&&!selected&&!job&&!taskRun&&!boardChat?.context&&<ProviderPicker connection={connection||undefined} value={provider} onChange={embedded.onProvider} disabled={busy||uploading}/>}{(provider==='claude'||provider==='codex'||provider==='gemini')&&<AccessModeChip provider={provider} value={chatAccess} onChange={value=>void changeAccess(value)} running={running} liveChange={provider==='claude'} disabled={demo||Boolean(selected?.readOnly)}/>}{docked?null:account?<ModelPicker provider="custom" name={engineName} models={customModels.models} value={customModels.model} onChange={customModels.setModel} disabled={busy||running||uploading||selected?.readOnly} disabledHint={running?t('Модель можно сменить после хода'):undefined}/>:<ModelPicker provider={provider} name={engineName} models={provider==='claude'?claudeCatalog.models:providerInfo?.models} value={model} onChange={setModel} disabled={busy||running||uploading||selected?.readOnly} disabledHint={running?t('Модель можно сменить после хода'):undefined} unavailable={provider==='claude'&&claudeCatalog.unavailable}/>}{(provider==='codex'||provider==='claude'&&!account)&&<EffortPicker provider={engineName} {...(provider==='claude'?claudeEffort:codexEffort)} disabled={busy||running||uploading||selected?.readOnly} disabledHint={running?t('Модель можно сменить после хода'):undefined}/>}</>}
             usage={connection&&!demo&&provider!=='gemini'&&<UsageIndicator key={provider+connection.url+connection.token} connection={connection} provider={provider} models={[...(provider==='claude'?claudeCatalog.models.filter(item=>item.id===(model||claudeDefaultModel)).flatMap(item=>[item.id,item.name,item.resolvedModel||'']):[]),model||(provider==='claude'?'sonnet':providerInfo?.models?.find(item=>item.isDefault||providerInfo.models?.length===1)?.id||''),providerInfo?.models?.find(item=>item.id===model||!model&&(item.isDefault||providerInfo.models?.length===1))?.name||'']}/>}/>
-          {!readingMode&&!planned&&connection&&!demo&&<ChatGenerationFooter key={JSON.stringify([connection.url,connection.token,provider,account,selected?.sessionId])} connection={connection} provider={provider} account={account} sessionId={selected?.sessionId} job={job}/>}
+          {composerPreferences.showTokenStats!==false&&!readingMode&&!planned&&connection&&!demo&&<ChatGenerationFooter key={JSON.stringify([connection.url,connection.token,provider,account,selected?.sessionId])} connection={connection} provider={provider} account={account} sessionId={selected?.sessionId} job={job}/>}
         </div></ChatOverlay>
       </>}
     </main>

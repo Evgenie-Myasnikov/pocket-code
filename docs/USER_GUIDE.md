@@ -89,7 +89,9 @@ Only one writer may work in an overlapping project folder. Up to three Pocket Co
 
 When the provider streams a file write, the chat shows the file name, received byte and line counts, and the most recent lines. Open the file row to inspect the code or diff. A failed command stays visible in the transcript and expands to show the command and its output.
 
-Below the conversation, token usage shows the generated output, measured speed, session total and share of the context window when the provider supplies the corresponding data. The last recorded reply remains available when you reopen the chat. After a successful file change, open the result card to inspect the changed files, additions and deletions, or open the output folder or working folder. Each card covers one response.
+**Provider events** opens the chronological journal of a Pocket Code run. It shows timestamps, SDK or CLI event names, and available status details. Select **Earlier events** to read back in pages of 50 and **Latest events** to resume live updates. Capture begins on an updated host. Chats imported from another CLI have no journal for turns run outside Pocket Code. File changes still open from the turn result in the desktop side panel.
+
+Below the conversation, token usage shows the generated output, measured speed, session total and share of the context window when the provider supplies the corresponding data. To hide the entire row on this device, turn off **Settings → Chat → Show token statistics**. The last recorded reply remains available when you reopen the chat. After a successful file change, open the result card to inspect the changed files, additions and deletions, or open the output folder or working folder. Each card covers one response.
 
 ## Attachments and history
 

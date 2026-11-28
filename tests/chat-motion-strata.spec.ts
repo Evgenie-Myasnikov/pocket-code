@@ -108,16 +108,23 @@ test('a reasoning writes itself word by word, each new character coming down fro
 });
 
 
-test('under the chat the transcript passes beneath the message field through an edge blur',async({page})=>{
+test('the chat has an outlined composer and an unobscured transcript',async({page})=>{
  await desktop(page);
  await page.locator('.desktop-sessions>button').first().click();
- const blur=page.locator('.workspace.chat-canvas>.chat-edge-blur');
- await expect(blur).toHaveCount(1);
- const layers=await blur.locator('span').evaluateAll(list=>list.map(element=>getComputedStyle(element).backdropFilter));
- expect(layers).toEqual(['blur(4px)','blur(12px)']);
- // the band ends where the message field starts: nothing above the field is blurred
- const band=(await blur.boundingBox())!,field=(await page.locator('.chat-overlay-bottom').boundingBox())!;
- expect(Math.abs(band.y-field.y)).toBeLessThanOrEqual(2);
- expect(await blur.evaluate(element=>getComputedStyle(element).pointerEvents)).toBe('none');
- await page.screenshot({path:'.local/edge-blur.png'});
+ await expect(page.locator('.workspace.chat-canvas>.chat-edge-blur')).toHaveCount(0);
+ expect(await page.locator('.chat-canvas .conversation').first().evaluate(el=>getComputedStyle(el,'::after').backdropFilter)).toBe('none');
+ const composer=page.locator('.chat-canvas .prompt-composer').first();
+ const transcript=page.locator('.desktop-chat-host .conversation');
+ await expect(transcript).toHaveCSS('mask-image',/linear-gradient/);
+ const inset=()=>transcript.evaluate(el=>parseFloat(getComputedStyle(el).getPropertyValue('--chat-fade-inset')));
+ const original=await inset();
+ await composer.locator('textarea').fill(Array(7).fill('Synthetic draft').join('\n'));
+ await expect.poll(inset).toBeGreaterThan(original);
+ await page.emulateMedia({forcedColors:'active'});await expect(transcript).toHaveCSS('mask-image','none');
+ await page.emulateMedia({forcedColors:'none'});
+ await expect(composer).toHaveCSS('border-top-width','1px');
+ await expect(composer).toHaveCSS('border-top-style','solid');
+ await expect(composer).not.toHaveCSS('border-top-color','rgba(0, 0, 0, 0)');
+ await expect(page.locator('.message .markdown p').first()).toHaveCSS('font-family',/JetBrains Mono/);
+
 });
