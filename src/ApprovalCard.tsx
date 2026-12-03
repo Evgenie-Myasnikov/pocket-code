@@ -64,7 +64,7 @@ export function ApprovalCard({approval,decide,provider='claude',autoOpenQuestion
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[denying,setDenying]=useState(false),[comment,setComment]=useState('');
   const questions=approval.tool==='AskUserQuestion'&&Array.isArray(approval.input.questions)?approval.input.questions:[];
   async function submit(allow:boolean,extra?:ApprovalExtra){setBusy(true);setError('');try{await decide(allow,undefined,extra);}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
-  if(questions.length)return <QuestionDialog approval={approval} provider={provider==='copilot'?'Copilot':provider==='codex'?'Codex':'Claude'} decide={decide} autoOpen={autoOpenQuestions}/>;
+  if(questions.length)return <QuestionDialog approval={approval} provider={provider==='gemini'?'Gemini':provider==='copilot'?'Copilot':provider==='codex'?'Codex':'Claude'} decide={decide} autoOpen={autoOpenQuestions}/>;
   // Only Claude passes a denial comment to the model; other providers receive a plain refusal.
   const commentable=provider==='claude',plan=approval.tool==='ExitPlanMode';
   const suggestions=Array.isArray(approval.suggestions)?approval.suggestions:[],rules=suggestions.map(ruleText).filter(Boolean).join(', ');

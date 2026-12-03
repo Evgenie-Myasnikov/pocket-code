@@ -5,7 +5,7 @@ import {desktop} from './desktop-fixture';
 async function manyChats(page:Page){
  await page.addInitScript(()=>{
   const rows=(prefix:string,count:number,base:number)=>Array.from({length:count},(_,i)=>({sessionId:prefix+'-'+i,summary:prefix==='claude'&&i===0?'claude · Interface review':prefix+' chat '+i,cwd:'C:\\Demo\\Atlas',lastModified:base-i}));
-  (window as any).testChatRowsBy={claude:rows('claude',40,1000),codex:rows('codex',3,2000),copilot:[]};
+  (window as any).testChatRowsBy={claude:rows('claude',40,1000),codex:rows('codex',3,2000),copilot:[],gemini:[]};
  });
 }
 const rail='.desktop-rail-content';

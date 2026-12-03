@@ -7,7 +7,7 @@ import type {useActivity} from './useActivity';
 import {RunStatusIcon,runStatusLabel,relativeTime,fullTime} from './run-status';
 export type ActivityFeed=ReturnType<typeof useActivity>;
 export type ActivityFilter='attention'|'running'|'done';
-export const providerName=(provider:ActivityItem['provider'])=>provider==='codex'?'Codex':provider==='claude'?'Claude':'Copilot';
+export const providerName=(provider:ActivityItem['provider'])=>provider==='gemini'?'Gemini':provider==='codex'?'Codex':provider==='claude'?'Claude':'Copilot';
 const project=(cwd:string)=>cwd.split(/[\\/]/).filter(Boolean).at(-1)||cwd;
 const groups:{id:ActivityFilter;name:string;statuses:ActivityItem['status'][]}[]=[{id:'attention',name:'Ждут вас',statuses:['needs_input','error']},{id:'running',name:'Работают',statuses:['running']},{id:'done',name:'Готово',statuses:['done','stopped']}];
 /** One two-line row per process: title, then provider · project · time; a pill only when the person must act. */

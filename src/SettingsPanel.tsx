@@ -57,7 +57,7 @@ export function SettingsPanel({connectionPanel,workspaceSelector,page:requested,
   const [custom,setCustom]=useState<string|null>(null);
   useEffect(()=>{if(subpage!=='account')setCustom(null);},[subpage]);
   useEffect(()=>setSubpage(subpageRequest||'index'),[page,subpageRequest]);
-  useEffect(()=>{if(subpage==='access'&&provider==='copilot')setSubpage('index');},[provider,subpage]);
+  useEffect(()=>{if(subpage==='access'&&(provider==='copilot'||provider==='gemini'))setSubpage('index');},[provider,subpage]);
   // Android Back and Esc leave an AI account page for the AI accounts list first, the same level the on-screen Back names.
   useBackAction(()=>{setSubpage('index');return true;},10,page==='workspace'&&subpage!=='index');
   const previousSub=useRef(subpage);
@@ -69,7 +69,7 @@ export function SettingsPanel({connectionPanel,workspaceSelector,page:requested,
     if(previous.current===page)return;const prior=previous.current;previous.current=page;
     if(content.current){content.current.scrollTop=page==='index'?indexScroll.current:0;const target=page==='index'?content.current.querySelector<HTMLButtonElement>(`[data-settings-category="${prior}"]`):content.current.querySelector<HTMLButtonElement>('.settings-back');target?.focus({preventScroll:true});}
   },[page]);
-  const accessSummary=provider==='copilot'?t('Разрешения подтверждаются в чате'):provider==='codex'?codexAccessLabel(codexAccess):claudeAccessLabel(claudeAccess)+' · '+t('до {0} за ход',budgetLabel(budget));
+  const accessSummary=provider==='copilot'?t('Разрешения подтверждаются в чате'):provider==='gemini'?t('Выбирается в поле чата'):provider==='codex'?codexAccessLabel(codexAccess):claudeAccessLabel(claudeAccess)+' · '+t('до {0} за ход',budgetLabel(budget));
   const summaries:Record<string,ReactNode>={
     connection:connection&&!connection.workspaceOnly?<><span className={'connect-dot '+(online?'online':'offline')} aria-hidden="true"/>{computerName} · {online?t('Подключено'):t('Нет связи')}</>:t('Не подключено · отсканируйте QR'),
     updates:live.update?t('Доступно {0}',live.update):t('Установлена версия {0}',pkg.version),
@@ -80,7 +80,7 @@ export function SettingsPanel({connectionPanel,workspaceSelector,page:requested,
   };
   const subpages:{id:Exclude<Subpage,'index'>;title:string;summary:string}[]=[
     {id:'account',title:'Аккаунт AI',summary:providerNames[provider]},
-    ...(provider==='copilot'?[]:[{id:'access' as const,title:'Доступ агента',summary:accessSummary}]),
+    ...(provider==='copilot'||provider==='gemini'?[]:[{id:'access' as const,title:'Доступ агента',summary:accessSummary}]),
   ];
   const subTitle=subpage==='account'?t('Аккаунт {0}',providerNames[provider]):subpage==='access'?t('Доступ агента · {0}',providerNames[provider]):'';
   const inSubpage=page==='workspace'&&subpage!=='index',scope=page==='workspace'&&subpage!=='account'?t('Хранится на этом устройстве'):category?.storage&&t(category.storage);
@@ -90,12 +90,12 @@ export function SettingsPanel({connectionPanel,workspaceSelector,page:requested,
       <h2 className="settings-page-title">{inSubpage?subTitle:t(category?.title||'Настройки')}</h2>
       {scope&&<p className="settings-scope">{scope}</p>}
       {page==='appearance'&&<><LanguageSelector/><AppearanceSettings {...appearance} connection={connection}/></>}
-      {page==='workspace'&&<>{subpage==='index'&&<>{workspaceSelector}<nav className="settings-index settings-subindex" aria-label={t('Разделы аккаунта AI')}>{subpages.map(item=><button className="settings-category" key={item.id} data-settings-subpage={item.id} aria-labelledby={'settings-sub-'+item.id} aria-describedby={'settings-sub-'+item.id+'-summary'} onClick={()=>setSubpage(item.id)}><span><strong id={'settings-sub-'+item.id}>{t(item.title)}</strong><small id={'settings-sub-'+item.id+'-summary'}>{item.summary}</small></span><ChevronRight size={20} aria-hidden="true"/></button>)}</nav>{provider==='copilot'&&<p className="muted settings-note">{t('Разрешения Copilot подтверждаются в чате для каждого инструмента.')}</p>}<h3>{t('Лимиты использования')}</h3>{provider!=='gemini'&&<UsageLimits connection={connection} provider={provider}/>}</>}
+      {page==='workspace'&&<>{subpage==='index'&&<>{workspaceSelector}<nav className="settings-index settings-subindex" aria-label={t('Разделы аккаунта AI')}>{subpages.map(item=><button className="settings-category" key={item.id} data-settings-subpage={item.id} aria-labelledby={'settings-sub-'+item.id} aria-describedby={'settings-sub-'+item.id+'-summary'} onClick={()=>setSubpage(item.id)}><span><strong id={'settings-sub-'+item.id}>{t(item.title)}</strong><small id={'settings-sub-'+item.id+'-summary'}>{item.summary}</small></span><ChevronRight size={20} aria-hidden="true"/></button>)}</nav>{provider==='copilot'&&<p className="muted settings-note">{t('Разрешения Copilot подтверждаются в чате для каждого инструмента.')}</p>}{provider==='gemini'&&<p className="muted settings-note">{t('Только чтение, правки, полный доступ или план — выбирается в поле чата')}</p>}{provider!=='gemini'&&<><h3>{t('Лимиты использования')}</h3><UsageLimits connection={connection} provider={provider}/></>}</>}
         {subpage==='account'&&<><ProviderConnections connection={connection} only={provider}/>{provider==='copilot'&&<p className="muted settings-note">{t('Разрешения Copilot подтверждаются в чате для каждого инструмента.')}</p>}<h3>{t('Свои провайдеры')}</h3>{custom?<><button className="settings-back" onClick={()=>setCustom(null)}>{t('Все свои провайдеры')}</button><CustomProviderAccount connection={connection} id={custom} onSaved={setCustom} onRemoved={()=>setCustom(null)}/></>:<nav className="settings-index" aria-label={t('Свои провайдеры')}><CustomProviderList connection={connection} onOpen={setCustom}/></nav>}</>}
         {subpage==='access'&&(provider==='codex'?<CodexAccessSettings value={codexAccess} onChange={onCodexAccess}/>:provider==='claude'?<><ClaudeAccessSettings/><BudgetSettings value={budget} onChange={onBudget}/></>:null)}</>}
       {page==='chat'&&<><ComposerSettings desktop={false}/><div className="project-folder-field"><span>{t('Папка для новых чатов')}</span><ProjectFolderPicker paths={roots} value={cwd} label={t('Папка для новых чатов')} disabled={!roots.length} onChange={onProject}/></div><SpeechSettingsPanel connection={connection}/></>}
       {page==='board'&&<><BoardGridSettings/><h3>Miro</h3><MiroSettings connection={connection} roots={roots}/>{jiraEnabled()&&provider!=='gemini'&&<><h3>Jira</h3><JiraSettings key={provider} connection={connection} provider={provider}/></>}</>}
-      {page==='updates'&&<><div id="settings-updates"/><EngineUpdates connection={connection} provider={provider}/><ClaudeEngineUpdate connection={connection}/><div className="settings-about"><span className="logo"><Terminal size={24}/></span><h3>Pocket Code</h3><span className="version">BETA</span><p>{t('Версия {0}',pkg.version)}</p><p className="muted">{t('Claude Code и Codex с вашего ПК — на телефоне.')}</p></div></>}
+      {page==='updates'&&<><div id="settings-updates"/><EngineUpdates connection={connection} provider={provider}/><ClaudeEngineUpdate connection={connection}/><div className="settings-about"><span className="logo"><Terminal size={24}/></span><h3>Pocket Code</h3><span className="version">BETA</span><p>{t('Версия {0}',pkg.version)}</p><p className="muted">{t('Claude Code, Codex, Copilot и Gemini с вашего ПК — на телефоне.')}</p></div></>}
       {page==='notifications'&&<><RunAlertsToggle/><LimitAlertsToggle/></>}{page==='connection'&&connectionPanel}
     </>}</div>
   </section>;

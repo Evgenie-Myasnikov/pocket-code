@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Bug Fixes
+
+- Desktop startup and local server status: stopped desktop chats from showing phone-style "Connecting to the PC" banners or hidden sidebar connection status on startup/offline states, fixed `connected` recovery after a stale cached `/health` response, and aligned local-server status wording across `App`, `DesktopApp`, `ConnectionStatus`, `ProviderConnections`, `desktop-bridge`, `ChatHistorySkeleton`, `ChatComposer`, `RepositoryBoards`, `CustomProviderAccounts`, and `MiroSettings`.
+- Interface discrepancy and bugfix pass: added Gemini support to phone Settings, `ActivityList`, `ApprovalCard`, and `ChatImport`; updated `DesktopSettings` (concise Gemini access row + `HelpTip`, `Alt+ArrowLeft` navigation, shortcuts row, and removed dead summaries); updated `DesktopApp` (`listJobs` for collapsed rail quick chats, `planRuns` dependency in chat list memo, `Ctrl+/` settings hint, and removed dead `DesktopConnection` state); routed desktop `LimitAlert` details to Desktop Settings → Providers; fixed `chat-side-panel.css` width calculation to respect resized/collapsed rail width; unified `ProviderPicker`/`CustomProviders` labels and cleaned up `translations.ts`.
+- Verified with `npm.cmd run build` (`tsc --noEmit && vite build`), `npm.cmd run check:docs`, 32 unit tests (`translation-keys`, `reachability`, `settings-registry`, `design-tokens`, `text-encoding`, `language`, `board-resilience`, `project-board`), and 48 synthetic-fixture Edge Playwright tests across 12 specs (`desktop-local-chat`, `chat-list-flat`, `chat-ready-send`, `connection-status`, `settings-rows`, `settings-navigation`, `gemini-provider`, `local-model-loaded`, `board-point-chats`, `scheduled-tasks`, `chat-side-panel`, `provider-events`). Desktop C# host build, installed Windows shell, physical Android device, and live provider sessions were not tested.
+
 ## [0.29.14](https://github.com/Evgenie-Myasnikov/pocket-code/compare/v0.29.13...v0.29.14) (2026-11-28)
 
 Published [0.29.14](https://github.com/Evgenie-Myasnikov/pocket-code/releases/tag/v0.29.14) from [feature/strata-like-ui](https://github.com/Evgenie-Myasnikov/pocket-code/tree/feature/strata-like-ui) at [594dc8b](https://github.com/Evgenie-Myasnikov/pocket-code/commit/594dc8b92e6d75daf7430dd613bbe8ae2e68c963). Verified all four published asset digests and APK signer continuity.

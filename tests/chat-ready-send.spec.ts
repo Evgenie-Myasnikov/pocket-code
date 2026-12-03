@@ -65,9 +65,9 @@ test('a chat opened after the PC has answered once sends without waiting for ano
 test('a provider whose sign-in is still being checked takes the message and starts the turn once it is confirmed',async({page})=>{
   await desktop(page);
   await hold(page,['/providers']);
-  await page.locator('.desktop-rail .provider-picker-trigger').click();
-  await page.getByRole('menuitemradio',{name:'Codex',exact:true}).click();
   await page.getByRole('button',{name:'New chat',exact:true}).click();
+  await page.locator('.desktop-chat-host header .header-model-chip').click();
+  await page.getByRole('menuitemradio',{name:'Codex',exact:true}).click();
   const input=page.getByRole('textbox',{name:'Message Codex',exact:true});
   await input.fill('Synthetic message for a provider being checked');
   await page.getByRole('button',{name:'Send message',exact:true}).click();

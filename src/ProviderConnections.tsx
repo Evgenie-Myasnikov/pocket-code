@@ -14,8 +14,8 @@ export function hostStatusText(state:DesktopState){
   if(code==='connected')return state.status;
   if(code==='ready'||!code&&state.status==='Ready to connect')return t('Ожидаем локальный сервер…');
   if(code==='disconnected'||!code&&state.status==='Disconnected')return t('Локальный сервер остановлен.');
-  if(code==='reconnecting'||!code&&state.status.startsWith('Host unavailable'))return t('Сервер ПК недоступен. Переподключаемся…');
-  if(code==='starting'||!code&&state.status.startsWith('Starting the host'))return t('Запускаем сервер / восстанавливаем связь…');
+  if(code==='reconnecting'||!code&&state.status.startsWith('Host unavailable'))return t('Локальный сервер перезапускается…');
+  if(code==='starting'||!code&&state.status.startsWith('Starting the host'))return t('Запускаем локальный сервер…');
   if(code==='preparing'||!code&&state.status.startsWith('Preparing the host'))return t('Готовим сервер. Первый запуск может занять несколько минут.');
   if(code==='mode-locked')return t('Остановите сервер, чтобы сменить режим подключения.');
   return code==='failed'?t('Сервер ПК не запустился: {0}',state.status):state.status;
@@ -63,7 +63,7 @@ export function ProviderConnections({connection,online=true,only,onStatus,rows,c
  useEffect(()=>{const next=items.map(item=>`${item.id}:${item.authenticated}:${item.login.state}`).join('|');if(previousAuth.current&&next!==previousAuth.current)window.dispatchEvent(new Event('pocket-code-providers'));previousAuth.current=next;statusListener.current?.(items);},[items]);
  // While a sign-in window is open the card follows it every 2 s; otherwise every 8 s.
  const signingIn=!!pending||items.some(item=>['waiting','checking'].includes(item.login.state));
- useEffect(()=>{if(!connection||!online){setItems([]);return;}let active=true;const stop=startVisiblePoll(async()=>{try{const value=await request<{providers:Status[]}>(connection,'/provider-connections');if(!Array.isArray(value.providers))throw Error('Invalid provider status');if(active){setItems(value.providers);setError('');if(value.providers.every(item=>item.login.state!=='waiting'&&item.login.state!=='checking'))setPending('');}}catch{if(active)setError(t('Не удалось проверить провайдеры. Обновите или подключите сервер ПК.'));}},signingIn?2000:8000);return()=>{active=false;stop();};},[connection,online,revision,language,signingIn]);
+ useEffect(()=>{if(!connection||!online){setItems([]);return;}let active=true;const stop=startVisiblePoll(async()=>{try{const value=await request<{providers:Status[]}>(connection,'/provider-connections');if(!Array.isArray(value.providers))throw Error('Invalid provider status');if(active){setItems(value.providers);setError('');if(value.providers.every(item=>item.login.state!=='waiting'&&item.login.state!=='checking'))setPending('');}}catch{if(active)setError(connection.desktop?t('Не удалось проверить провайдеры. Дождитесь запуска локального сервера.'):t('Не удалось проверить провайдеры. Обновите или подключите сервер ПК.'));}},signingIn?2000:8000);return()=>{active=false;stop();};},[connection,online,revision,language,signingIn]);
  const methods:Record<string,string>={browser:t('Вход через браузер'),console:'Anthropic Console',sso:'SSO',device:t('Код устройства'),key:t('API-ключ'),token:t('Токен GitHub'),accessToken:t('Токен доступа')};
  async function login(id:Provider,method:string){if(!connection||starting)return;setStarting(true);setPending(id);setError('');try{if(connection.desktop)await desktopCall('provider-login',{provider:id,method});else await request(connection,`/provider-connections/${id}/login/${method}`,{});setRevision(value=>value+1);}catch{setPending('');setError(t('Не удалось начать вход. Завершите активные задачи, проверьте ПК и повторите.'));}finally{setStarting(false);}}
  async function cancelLogin(id:Provider){if(!connection||cancelling)return;setCancelling(id);setError('');try{if(connection.desktop)await desktopCall('provider-login-cancel',{provider:id});else await request(connection,`/provider-connections/${id}/login/cancel`,{});setPending('');setRevision(value=>value+1);}catch{setError(t('Не удалось отменить вход. Закройте окно входа на ПК.'));}finally{setCancelling('');}}
@@ -75,7 +75,7 @@ export function ProviderConnections({connection,online=true,only,onStatus,rows,c
   const methodButtons=(entry:Status)=><div className="provider-login-methods">{entry.methods.map(value=><button className="secondary" key={value} disabled={!entry.installed||entry.busy||starting} onClick={()=>{setSwitching(null);void login(entry.id,value);}}>{methods[value]||value}</button>)}</div>;
   const help=item&&<HelpTip label={t('Способы входа · {0}',names[item.id])}>{t('Откроется окно входа официального CLI на ПК. Ключи и токены вводятся там скрыто, а не в чате.')} {hints[item.id]} <a href={docs[item.id]} target="_blank" rel="noopener noreferrer">{t('Все способы и инструкция')} <ExternalLink size={12}/></a></HelpTip>;
   return <SettingsBlock title={names[only]} action={refresh} className="provider-connections provider-connections-single provider-rows">
-   {!online||!connection?<SettingsLine><p role="status">{t('Подключите сервер ПК для проверки провайдеров и входа.')}</p></SettingsLine>:!item&&!error?<SettingsLine><p role="status">{t('Проверяем установку, серверы и вход…')}</p></SettingsLine>:null}
+   {!online||!connection?<SettingsLine><p role="status">{t('Дождитесь запуска локального сервера для проверки провайдеров.')}</p></SettingsLine>:!item&&!error?<SettingsLine><p role="status">{t('Проверяем установку, серверы и вход…')}</p></SettingsLine>:null}
    {error&&<SettingsLine><Notice tone="error">{error}</Notice></SettingsLine>}
    {item&&<>
     <SettingRow title={t('Установка')} note={item.installed?(item.version||t('Версия неизвестна')):undefined}><span className={'settings-value'+(item.installed?' ok':'')}>{item.installed?t('Найдена'):t('Не найдена')}</span></SettingRow>
@@ -97,7 +97,7 @@ export function ProviderConnections({connection,online=true,only,onStatus,rows,c
   </SettingsBlock>;
  }
  return <section className={'provider-connections'+(only?' provider-connections-single':'')}>{only?null:<header><h2>{t('Провайдеры и вход')}</h2>{refresh}</header>}
- {!online||!connection?<p role="status">{t('Подключите сервер ПК для проверки провайдеров и входа.')}</p>:!items.length&&!error?<p role="status">{t('Проверяем установку, серверы и вход…')}</p>:null}
+ {!online||!connection?<p role="status">{connection?.desktop?t('Дождитесь запуска локального сервера для проверки провайдеров.'):t('Подключите сервер ПК для проверки провайдеров и входа.')}</p>:!items.length&&!error?<p role="status">{t('Проверяем установку, серверы и вход…')}</p>:null}
  {error&&<Notice tone="error">{error}</Notice>}
  {items.filter(item=>!only||item.id===only).map(item=>{const waiting=pending===item.id||['waiting','checking'].includes(item.login.state),method=item.login.method&&item.login.method!=='logout'?methods[item.login.method]||item.login.method:'';return <article key={item.id} className="provider-card"><header><h3>{names[item.id]}</h3><span className="muted">{item.version||t('Версия неизвестна')}</span>{only&&refresh}</header><dl>
  <div><dt>{t('Установка')}</dt><dd>{item.installed?t('Найдена'):t('Не найдена')}</dd></div>

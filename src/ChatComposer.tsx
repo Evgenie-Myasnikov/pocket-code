@@ -28,7 +28,7 @@ type Props={
   blockedReason?:string;
   /** Stop turns into "Retry connection" while the run status is unknown. */
   stopRetry?:boolean;
-  enterSends?:boolean;keyHint?:boolean;
+  enterSends?:boolean;keyHint?:boolean;desktop?:boolean;
   onText(value:string):void;onRemove(id:string):void;onFiles(files:File[],options?:{pastedText?:boolean}):void;
   onBoardImage?(data:DataTransfer):void;
   onRetry?(id:string):void;onInsertText?(id:string):void;onRecall?():string|undefined;
@@ -41,7 +41,7 @@ function useShortScreen(){
 }
 
 /** Shared Windows/Android input. Resizing never changes the draft or selection. */
-export function ChatComposer({scopeKey,modelAction,improveScope,boardSelection,onRevealBoardSelection,text,label,placeholder,disabled,uploading,canSend,attachments,controls,projectPicker,usage,stopLabel,busy=false,stopping=false,mode='send',blockedReason,stopRetry=false,enterSends=false,keyHint=false,onText,onRemove,onFiles,onBoardImage,onRetry,onInsertText,onRecall,onSend,onStop}:Props){
+export function ChatComposer({scopeKey,modelAction,improveScope,boardSelection,onRevealBoardSelection,text,label,placeholder,disabled,uploading,canSend,attachments,controls,projectPicker,usage,stopLabel,busy=false,stopping=false,mode='send',blockedReason,stopRetry=false,enterSends=false,keyHint=false,desktop=false,onText,onRemove,onFiles,onBoardImage,onRetry,onInsertText,onRecall,onSend,onStop}:Props){
   const input=useRef<HTMLTextAreaElement>(null),files=useRef<HTMLInputElement>(null),hadFocus=useRef(false),focusAtPress=useRef(false);
   const [wave,setWave]=useState<{id:number;x:number;y:number}|null>(null),waveSequence=useRef(0),wavePointer=useRef(0);
   const ripple=()=>{if(disabled||matchMedia('(prefers-reduced-motion: reduce), (forced-colors: active)').matches)return;const rect=input.current?.closest('.prompt-composer')?.getBoundingClientRect();if(rect?.width&&rect.height)setWave({id:++waveSequence.current,x:1+16/rect.width,y:1+16/rect.height});};
@@ -63,7 +63,7 @@ export function ChatComposer({scopeKey,modelAction,improveScope,boardSelection,o
   // Pressing a button would move focus off the field and close the phone keyboard; keep it in the field.
   const keepFocus=(event:React.PointerEvent)=>{focusAtPress.current=document.activeElement===input.current;if(focusAtPress.current)event.preventDefault();};
   const empty=!text.trim()&&!attachments.length,stopOnly=Boolean(onStop)&&empty;
-  const sendLabel=mode==='later'?t('Отправить, когда ПК будет на связи'):mode==='queue'?t('В очередь'):mode==='steer'?t('Направить'):t('Отправить сообщение');
+  const sendLabel=mode==='later'?(desktop?t('Отправить, когда локальный сервер будет доступен'):t('Отправить, когда ПК будет на связи')):mode==='queue'?t('В очередь'):mode==='steer'?t('Направить'):t('Отправить сообщение');
   const shortcutKeys=enterSends?'Enter Control+Enter Meta+Enter':'Control+Enter Meta+Enter';
   const shortcutHelp=enterSends?t('Enter — отправить · Shift+Enter — новая строка'):t('Enter — новая строка · Ctrl+Enter — отправить');
   const hasFiles=(event:React.DragEvent)=>Array.from(event.dataTransfer?.types||[]).includes('Files')||!!onBoardImage&&Array.from(event.dataTransfer?.types||[]).includes(boardImageMime);

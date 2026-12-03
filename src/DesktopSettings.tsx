@@ -9,7 +9,7 @@ import {ClaudeAccessSettings,claudeAccessLabel} from './ClaudeAccessSettings';
 import {CodexAccessSettings,codexAccessLabel} from './CodexAccessSettings';
 import {ComposerSettings} from './ComposerSettings';
 import {MiroSettings} from './MiroSettings';
-import {useEffect,useState,useSyncExternalStore,type ReactNode} from 'react';
+import {useEffect,useRef,useState,useSyncExternalStore,type ReactNode} from 'react';
 import {ArrowLeft,Keyboard} from 'lucide-react';
 import {t,useLanguage} from './i18n';
 import {AppearanceSettings,appearanceSummary,type useAppearance} from './Appearance';
@@ -20,7 +20,7 @@ import {UsageRows} from './UsageRows';
 import {BudgetSettings} from './BudgetSettings';
 import {RunAlertsToggle,SettingsCategoryButton,usageSummary} from './SettingsPanel';
 import {DesktopConnectionSettings} from './DesktopConnectionSettings';
-import {SettingRow,SettingsBlock} from './SettingsRows';
+import {HelpTip,SettingRow,SettingsBlock} from './SettingsRows';
 import {useClaudeAccess} from './claude-access';
 import {useLiveSettings} from './live-settings';
 import {LimitAlertsToggle,useLimitAlertsPreference} from './LimitAlert';
@@ -51,16 +51,15 @@ export function DesktopSettings({state,connection,appearance,action,initialPage=
   const current:SettingsCategoryId|'index'=page==='index'&&wide?'workspace':page,category=settingsCategories.find(item=>item.id===current);
   const groups=groupedCategories('desktop');
   const back=()=>{if(custom){setCustom(null);return true;}if(page!=='index'&&!wide){setPage('index');return true;}return false;};
-  useBackAction(back,10);
-  useEffect(()=>{const key=(event:KeyboardEvent)=>{if(event.altKey&&event.key==='ArrowLeft'&&back())event.preventDefault();};document.addEventListener('keydown',key);return()=>document.removeEventListener('keydown',key);});
+  const backRef=useRef(back);backRef.current=back;
+  useBackAction(()=>backRef.current(),10);
+  useEffect(()=>{const key=(event:KeyboardEvent)=>{if(event.altKey&&event.key==='ArrowLeft'&&backRef.current())event.preventDefault();};document.addEventListener('keydown',key);return()=>document.removeEventListener('keydown',key);},[]);
   const open=(id:SettingsCategoryId)=>{setCustom(null);setPage(id);};
   const updateBadge=['ready','error','paused'].includes(state.updateState||'');
   const summaries:Partial<Record<SettingsCategoryId,ReactNode>>={
     connection:state.phoneAccess!==undefined?(state.activePhoneAccess?t('Доступ с телефона включён'):t('Доступ с телефона выключен')):state.online?t('Сервер ПК в сети')+(state.internet?' · '+(state.tunnelOnline?t('туннель активен'):t('туннель не подключён')):''):t('Сервер ПК не в сети'),
     updates:state.updateState==='ready'?t('Обновление готово {0}',state.updateVersion||''):state.updateState==='error'?t('Обновление не удалось'):t('Установлена версия {0}',state.version||pkg.version),
-    system:[state.startup?t('Запуск с Windows'):t('Без автозапуска'),state.autoReconnect?t('переподключение вкл.'):t('переподключение выкл.')].join(' · '),
     workspace:'Claude · '+claudeAccessLabel(claudeAccess)+' · Codex · '+codexAccessLabel(device.codexAccess),
-    usage:usageSummary('claude',live)||usageSummary('codex',live)||t('Оставшийся лимит и время сброса'),
     appearance:appearanceSummary(appearance.appearance),
     notifications:[alerts?t('Вкл.: завершение, ошибки, вопросы'):t('Чаты: выключены'),limitAlerts?t('предупреждения о лимитах'):''].filter(Boolean).join(' · '),
     chat:t('Отправка, подтверждения и время ожидания'),
@@ -80,13 +79,13 @@ export function DesktopSettings({state,connection,appearance,action,initialPage=
         {id==='claude'&&<><ClaudeAccessSettings row/><BudgetSettings row value={device.budget} onChange={device.setBudget}/></>}
         {id==='codex'&&<CodexAccessSettings row value={device.codexAccess} onChange={device.setCodexAccess}/>}
         {id==='copilot'&&<SettingRow title={t('Доступ агента')} note={t('Разрешения Copilot подтверждаются в чате для каждого инструмента.')}/>}
-        {id==='gemini'&&<SettingRow title={t('Доступ агента')} note={t('Режим выбирается в поле ввода чата: правки, полный доступ или план. Gemini CLI не спрашивает подтверждений из Pocket Code.')}/>}
+        {id==='gemini'&&<SettingRow title={t('Доступ агента')} note={t('Только чтение, правки, полный доступ или план — выбирается в поле чата')} help={<HelpTip label={t('Доступ агента · Gemini')}>{t('Gemini CLI работает без интерактивных подтверждений из Pocket Code: действия, требующие разрешения, отклоняются.')}</HelpTip>}/>}
       </ProviderConnections>)}
       {host&&<SettingsBlock title={t('Лимиты использования')} className="settings-usage"><UsageRows connection={host}/></SettingsBlock>}
       {state.online&&<SettingsBlock title={t('Свои провайдеры')}><CustomProviderList connection={connection} online={state.online} onOpen={setCustom} rows/></SettingsBlock>}
       <LocalModelSettings connection={connection} online={state.online}/>
     </>)}
-    {current==='chat'&&<><SettingsBlock title={t('Сообщения')}><ComposerSettings desktop rows/>{onShortcuts&&<SettingRow title={t('Сочетания клавиш')} note={t('Список и настройка горячих клавиш')}><button className="secondary settings-shortcuts" aria-label={t('Сочетания клавиш')} onClick={onShortcuts}><Keyboard size={16}/>{t('Изменить')}<kbd>Ctrl+/</kbd></button></SettingRow>}</SettingsBlock><SettingsBlock title={t('Список чатов')}><ChatImport connection={host}/></SettingsBlock><SpeechSettingsPanel connection={host} rows/></>}
+    {current==='chat'&&<><SettingsBlock title={t('Сообщения')}><ComposerSettings desktop rows/>{onShortcuts&&<SettingRow title={t('Сочетания клавиш')} note={t('Список горячих клавиш окна')}><button className="secondary settings-shortcuts" aria-label={t('Сочетания клавиш')} onClick={onShortcuts}><Keyboard size={16}/>{t('Показать')}<kbd>Ctrl+/</kbd></button></SettingRow>}</SettingsBlock><SettingsBlock title={t('Список чатов')}><ChatImport connection={host}/></SettingsBlock><SpeechSettingsPanel connection={host} rows/></>}
     {current==='board'&&<><SettingsBlock title={t('Доска')}><BoardGridSettings row/><SettingRow title="Jira" note={t('Вход в Jira — только в Android-приложении')}/></SettingsBlock><MiroSettings connection={host} roots={roots} rows/></>}
     {current==='notifications'&&<SettingsBlock label={t('Уведомления')}><RunAlertsToggle desktop/><LimitAlertsToggle desktop/></SettingsBlock>}
     {current==='appearance'&&<><SettingsBlock title={t('Язык')}><LanguageSelector row/></SettingsBlock><SettingsBlock title={t('Оформление')} className="settings-appearance"><AppearanceSettings {...appearance} connection={connection}/></SettingsBlock></>}

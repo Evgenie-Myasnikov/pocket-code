@@ -52,7 +52,7 @@ export function CustomProviderAccount({connection,online=true,id,onSaved,onRemov
   const profile=id==='new'?null:profiles?.find(p=>p.id===id)||null;
   const [name,setName]=useState(''),[url,setUrl]=useState(''),[key,setKey]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[editing,setEditing]=useState(false),[confirmRemove,setConfirmRemove]=useState(false);
   useEffect(()=>{if(profile){setName(profile.name);setUrl(profile.url);}else if(id==='new'){setName('');setUrl('');}setKey('');setEditing(false);setConfirmRemove(false);setError('');},[id,profile?.id]);
-  if(!connection||!online)return <p role="status">{t('Подключите сервер ПК для проверки провайдеров и входа.')}</p>;
+  if(!connection||!online)return <p role="status">{connection?.desktop?t('Дождитесь запуска локального сервера для проверки провайдеров.'):t('Подключите сервер ПК для проверки провайдеров и входа.')}</p>;
   async function save(body:Record<string,unknown>,done?:(saved:string)=>void){setBusy(true);setError('');try{const saved=await request<{id:string}>(connection!,'/custom-providers',body);setKey('');setEditing(false);reload();customProvidersChanged();done?.(saved.id);}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
   async function remove(){setBusy(true);setError('');try{await request(connection!,'/custom-providers/remove',{id});if(active===id)setCustomAccount('');customProvidersChanged();onRemoved();}catch(e){setError((e as Error).message);setBusy(false);}}
   const keyField=<label className="custom-account-field">{t('API-ключ')}<input type="password" autoComplete="off" spellCheck={false} value={key} maxLength={8192} onChange={e=>setKey(e.target.value)} placeholder={profile?.hasKey?t('Новый ключ заменит сохранённый'):''}/></label>;

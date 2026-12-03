@@ -22,7 +22,7 @@ function readMap(key:string):Record<string,string>{try{return JSON.parse(session
 function writeMap(key:string,value:Record<string,string>){try{sessionStorage.setItem(key,JSON.stringify(value));}catch{/* Dismissals last for this view only. */}}
 const windowKey=(provider:Provider,narrowest:NarrowestWindow)=>`${provider}:${narrowest.bucket}:${narrowest.window.id}:${narrowest.window.resetsAt??''}`;
 /** One quiet line above the composer, fed only by usage reads that already run (the composer ring); nothing here polls. */
-export function LimitAlert({provider,onOpen}:{provider:Provider;onOpen():void}){
+export function LimitAlert({provider,onOpen}:{provider:Provider;onOpen?:()=>void}){
   useLanguage();
   const live=useLiveSettings(),enabled=useLimitAlertsPreference(),[,setRevision]=useState(0);
   const now=Date.now(),narrowest=narrowestWindow(live.usage(provider),now);
@@ -39,7 +39,7 @@ export function LimitAlert({provider,onOpen}:{provider:Provider;onOpen():void}){
   const reset=narrowest.window.resetsAt===null?t('время сброса неизвестно'):resetLabel(narrowest.window.resetsAt,now).toLocaleLowerCase();
   const text=level==='100'?t('{0}: лимит «{1}» исчерпан · {2}',names[provider],windowLabel(narrowest.window,provider),reset):level==='pace'?t('{0}: опережаете темп · осталось {1}% · {2}',names[provider],percentLabel(narrowest.remaining),reset):t('{0}: осталось {1}% лимита «{2}» · {3}',names[provider],percentLabel(narrowest.remaining),windowLabel(narrowest.window,provider),reset);
   const Icon=level==='pace'?TrendingUp:level==='75'?AlertTriangle:AlertCircle;
-  return <div className={'limit-alert limit-alert-'+(level==='pace'||level==='75'?'warning':'danger')} role="status"><Icon size={16} aria-hidden="true"/><span>{text}</span><button type="button" className="text-button" onClick={onOpen}>{t('Подробнее')}</button><button type="button" className="icon-button" aria-label={t('Скрыть')} title={t('Скрыть')} onClick={()=>dismiss(()=>writeMap(dismissedKey,{...readMap(dismissedKey),[key]:level}))}><X size={16}/></button></div>;
+  return <div className={'limit-alert limit-alert-'+(level==='pace'||level==='75'?'warning':'danger')} role="status"><Icon size={16} aria-hidden="true"/><span>{text}</span>{onOpen&&<button type="button" className="text-button" onClick={onOpen}>{t('Подробнее')}</button>}<button type="button" className="icon-button" aria-label={t('Скрыть')} title={t('Скрыть')} onClick={()=>dismiss(()=>writeMap(dismissedKey,{...readMap(dismissedKey),[key]:level}))}><X size={16}/></button></div>;
 }
 export function LimitAlertsToggle({desktop=false}:{desktop?:boolean}){
   useLanguage();const enabled=useLimitAlertsPreference();

@@ -1,6 +1,5 @@
 /* The PC window's side panel: tabs on top, one panel below, docked to the right of the chat. */
-:root{--chat-side-width:calc((100vw - var(--desktop-rail-width,290px)) / 2)}
-.chat-side-panel{position:fixed;inset:0 0 0 auto;z-index:var(--z-panel);display:flex;flex-direction:column;width:var(--chat-side-width);min-width:0;background:var(--bg);color:var(--text);border-left:1px solid var(--line)}
+.chat-side-panel{position:fixed;inset:0 0 0 auto;z-index:var(--z-panel);display:flex;flex-direction:column;width:var(--chat-side-width,calc((100vw - var(--desktop-rail-width,290px)) / 2));min-width:0;background:var(--bg);color:var(--text);border-left:1px solid var(--line)}
 .chat-side-panel[data-expanded]{inset:0 0 0 var(--desktop-rail-width,290px);width:auto}
 .chat-side-panel-bar{display:flex;align-items:center;gap:8px;min-height:52px;padding:8px 10px;border-bottom:1px solid var(--line)}
 .chat-side-panel-tabs{display:flex;flex:1;gap:4px;min-width:0;overflow-x:auto;scrollbar-width:none}
@@ -23,7 +22,7 @@
 .chat-side-panel-body .chat-outputs-header>.icon-button,.chat-side-panel-body .subagents-header>.icon-button,.chat-side-panel-body .chat-outputs-header>h2,.chat-side-panel-body .subagents-header>h2{display:none}
 .chat-side-panel-body .chat-outputs-header:not(:has(>:not(h2,.icon-button))),.chat-side-panel-body .subagents-header:not(:has(>:not(h2,.icon-button))){display:none}
 /* The chat column gives the docked panel its room. */
-:root[data-chat-side-panel=docked] .desktop-app .desktop-main{padding-inline-end:var(--chat-side-width)}
+:root[data-chat-side-panel=docked] .desktop-app .desktop-main{padding-inline-end:var(--chat-side-width,calc((100vw - var(--desktop-rail-width,290px)) / 2))}
 .chat-header-panel-toggle[aria-pressed=true]{background:var(--surface);color:var(--text)}
 .chat-header-agents{display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:4px 10px;border:1px solid var(--line);border-radius:9px;background:transparent;color:var(--text);font:inherit;font-size:calc(13px * var(--ui-scale,1))}
 .chat-header-agents[data-working]::before{content:'';width:7px;height:7px;border-radius:50%;background:var(--accent)}
