@@ -20,12 +20,12 @@ import { coalesceReads } from './read-coalescer.js';
 
 type StartInput = { id: string; cwd: string; sessionId?: string; text: string; model?: string; reasoningEffort?: string; mode: 'default' | 'plan'; codexAccess?: CodexAccess; maxBudgetUsd: number; approvalTimeoutMs?: number; displayText?: string; baseMessageCount?: number; attachmentPaths?: string[]; jira?: JobView['jira'] };
 type Pending = { finish: (allow: boolean, answers?: Record<string, string>, remember?: boolean) => void };
-type CodexJob = JobView & { liveSummaries?:Map<string,string[]>; pending: Map<string, Pending>; turnId?: string; acceptingEvents: boolean; cancelled: boolean; eventQueue: Promise<void>; followups?:Followups; approvalTimeoutMs?: number };
+type CodexJob = JobView & { liveSummaries?:Map<string,string[]>; pending: Map<string, Pending>; turnId?: string; acceptingEvents: boolean; cancelled: boolean; eventQueue: Promise<void>; followups?:Followups; approvalTimeoutMs?: number; historySize?: number };
 export type CodexSession = { sessionId: string; summary: string; cwd: string; lastModified: number; gitBranch?: string; source: 'codex'; provider: 'codex'; readOnly?: boolean };
 export type CodexServiceOptions = { rpcFactory?: () => CodexRpc | Promise<CodexRpc>; approvalTimeoutMs?: number; attachmentRoots?: string[]; allProjectHistory?:boolean };
 
 /** Small history pages: one generated image is 4-5 MB inline, and a page must fit the protocol line limit. */
-const CODEX_ITEM_PAGE = 20, CODEX_TURN_PAGE = 10;
+const CODEX_ITEM_PAGE = 20, CODEX_TURN_PAGE = 10, CODEX_LIVE_DISPLAY_BUDGET = 4_000_000;
 export class CodexService {
   // A new thread can announce itself before thread/start resolves. Match that announcement
   // only once the RPC reply has confirmed both thread identity and working directory.
@@ -483,8 +483,13 @@ export class CodexService {
         case 'error': if (!p.willRetry) this.finish(job, 'error', p.error?.message || 'Codex could not complete this turn.'); break;
       }
       job.revision++;
-      if (JSON.stringify(job.messages).length + job.partial.length > 16_000_000) {
-        void this.interrupt(job, this.rpc); this.finish(job, 'error', 'Display limit reached. Full history remains on the PC.');
+      // The display limit must not stop a working agent: the live view drops its oldest messages instead.
+      // Codex keeps the whole session on the PC and the chat reloads it from there after the turn.
+      const messagesChanged = message.method !== 'item/agentMessage/delta' && message.method !== 'thread/tokenUsage/updated';
+      if (messagesChanged || job.historySize === undefined) job.historySize = JSON.stringify(job.messages).length;
+      while (job.historySize + job.partial.length > CODEX_LIVE_DISPLAY_BUDGET && job.messages.length > 1) {
+        job.historySize -= JSON.stringify(job.messages.shift()).length;
+        job.messagesRevision = (job.messagesRevision || 0) + 1;
       }
     }).catch(() => { void this.interrupt(job, this.rpc); this.finish(job, 'error', 'Could not read a Codex response.'); });
   }

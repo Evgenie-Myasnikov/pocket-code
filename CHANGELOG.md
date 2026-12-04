@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Bug Fixes
+
+- Stopped long Codex runs from aborting with `Display limit reached. Full history remains on the PC.` (and cascading into `The Codex connection was closed.` on interrupt) by trimming the oldest live messages at 4 MB in `server/codex.ts` (matching Claude in `server/jobs.ts`) and capping live command output previews at 512 KB in `server/codex-content.ts`. Verified with `npm.cmd run build` (`tsc --noEmit && vite build`), `npm.cmd run check:docs`, and 51 unit tests (`tests/codex.test.ts`, `tests/codex-races.test.ts`, `tests/performance-reads.test.ts`, including a live multi-megabyte Codex turn test). Live Codex CLI runs and physical devices were not tested.
+
 ## [0.29.16](https://github.com/Evgenie-Myasnikov/pocket-code/compare/v0.29.15...v0.29.16) (2026-12-04)
 
 Published [0.29.16](https://github.com/Evgenie-Myasnikov/pocket-code/releases/tag/v0.29.16) from [feature/strata-like-ui](https://github.com/Evgenie-Myasnikov/pocket-code/tree/feature/strata-like-ui) at [52cfaa9](https://github.com/Evgenie-Myasnikov/pocket-code/commit/52cfaa9a7f7be80fb1b476c023a4d01225fc1692). Verified all four published asset digests and APK signer continuity with 0.29.15.

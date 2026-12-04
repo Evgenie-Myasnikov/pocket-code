@@ -68,7 +68,7 @@ export async function codexMessage(item: any, roots: string[], live = false): Pr
       blocks = [{ type: 'thinking', thinking: item.summary.join('\n\n') }]; break;
     case 'commandExecution':
       blocks = [{ type: 'tool_use', id: item.id, name: 'Command', input: { command: item.command, cwd: item.cwd, status: item.status, ...(item.status==='inProgress'&&item.aggregatedOutput?{output:item.aggregatedOutput.slice(-16_384)}:{}) } }];
-      if (item.status!=='inProgress' && item.aggregatedOutput != null) blocks.push({ type: 'tool_result', tool_use_id: item.id, content: item.aggregatedOutput, is_error: item.status === 'failed' || (item.exitCode != null && item.exitCode !== 0) });
+      if (item.status!=='inProgress' && item.aggregatedOutput != null) blocks.push({ type: 'tool_result', tool_use_id: item.id, content: live && typeof item.aggregatedOutput === 'string' && item.aggregatedOutput.length > 512_000 ? item.aggregatedOutput.slice(-512_000) : item.aggregatedOutput, is_error: item.status === 'failed' || (item.exitCode != null && item.exitCode !== 0) });
       break;
     case 'fileChange': blocks = [{ type: 'tool_use', id: item.id, name: 'File changes', input: { changes: item.changes, status: item.status } }]; break;
     case 'mcpToolCall':

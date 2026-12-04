@@ -511,3 +511,23 @@ test('a failed model list does not erase a confirmed sign-in, while a failed acc
   const unknown=await service.status();
   assert.equal(unknown.authenticated,false);assert.equal(unknown.access,'verification-failed');
 });
+
+test('a long Codex turn trims oldest live messages instead of stopping with Display limit reached', async t => {
+  const { service, rpc, input } = await setup(t);
+  service.start(input);
+  await until(() => Boolean(service.get(input.id).turnId));
+  const threadId = service.get(input.id).sessionId!;
+  const turnId = service.get(input.id).turnId!;
+  const chunk = 'x'.repeat(600_000);
+  for (let i = 0; i < 10; i++) {
+    rpc.emit('notification', { method: 'item/completed', params: { threadId, turnId, item: { id: `big-${i}`, type: 'agentMessage', text: chunk } } });
+  }
+  rpc.emit('notification', { method: 'turn/completed', params: { threadId, turnId, turn: { id: turnId, status: 'completed' } } });
+  await until(() => service.get(input.id).status !== 'running');
+  const job = service.get(input.id);
+  assert.equal(job.status, 'done');
+  assert.equal(job.error, undefined);
+  assert.ok(JSON.stringify(job.messages).length <= 4_000_000);
+  assert.equal(job.messages.at(-1)?.id, 'big-9');
+  assert.equal(rpc.requests.some(r => r.method === 'turn/interrupt'), false);
+});
