@@ -1,10 +1,12 @@
 # Changelog
 
-## Unreleased
+## [0.29.16](https://github.com/Evgenie-Myasnikov/pocket-code/compare/v0.29.15...v0.29.16) (2026-12-04)
+
+Published [0.29.16](https://github.com/Evgenie-Myasnikov/pocket-code/releases/tag/v0.29.16) from [feature/strata-like-ui](https://github.com/Evgenie-Myasnikov/pocket-code/tree/feature/strata-like-ui) at [52cfaa9](https://github.com/Evgenie-Myasnikov/pocket-code/commit/52cfaa9a7f7be80fb1b476c023a4d01225fc1692). Verified all four published asset digests and APK signer continuity with 0.29.15.
 
 ### Bug Fixes
 
-- Replaced the fixed 5000-message chat display limit with a bidirectional sliding transcript window (`src/chat-window.ts`, `src/App.tsx`, `server/app.ts`, `server/codex.ts`, `src/chat-history-cache.ts`, `src/translations.ts`). Mounted chat messages stay capped at 400 by unloading opposite-end pages using exact server `start`/`stop` cursors when scrolling up or down, while "Jump to latest messages" and sending a message return directly to the live tail. Verified with `npm.cmd run build` (`tsc --noEmit && vite build`), `npm.cmd run check:docs`, 18 unit tests (including `tests/chat-window.test.ts` over 6200 synthetic messages and `tests/translation-keys.test.ts`), and 11 Edge Playwright tests (`tests/desktop-local-chat.spec.ts` 7/7 and `tests/chat-ready-send.spec.ts` 4/4). Live provider sessions and physical devices were not tested.
+- Replaced the fixed 5000-message chat display limit with a bidirectional sliding transcript window (`src/chat-window.ts`, `src/App.tsx`, `server/app.ts`, `server/codex.ts`, `src/chat-history-cache.ts`, `src/translations.ts`). Mounted chat messages stay capped at 400 by unloading opposite-end pages using exact server `start`/`stop` cursors when scrolling up or down, while "Jump to latest messages" and sending a message return directly to the live tail. Verified with `npm.cmd run build` (`tsc --noEmit && vite build`), `npm.cmd run check:docs`, 18 unit tests (including `tests/chat-window.test.ts` over 6200 synthetic messages and `tests/translation-keys.test.ts`), 11 Edge Playwright tests (`tests/desktop-local-chat.spec.ts` 7/7 and `tests/chat-ready-send.spec.ts` 4/4), and release packaging for Android (`versionCode 171`), Windows desktop, and PC host. Live provider sessions and physical devices were not tested.
 
 ## [0.29.15](https://github.com/Evgenie-Myasnikov/pocket-code/compare/v0.29.14...v0.29.15) (2026-12-03)
 
