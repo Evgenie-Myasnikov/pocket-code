@@ -262,7 +262,7 @@ export class CodexService {
       if (tail) { messages.unshift(message); start = entry.index; stop = selected[selected.length - 1].index + 1; }
       else { messages.push(message); stop = entry.index + 1; }
     }
-    return { messages, previous: start || null, next: !tail && stop < end && (more || stop < total) ? stop : null };
+    return { messages, start, stop, previous: start || null, next: !tail && stop < end && (more || stop < total) ? stop : null };
   }
   private async loadMessages(id: string): Promise<ChatMessage[]> {
     const { items } = await this.threadItems(id);

@@ -774,17 +774,19 @@ export async function createApp(config: Config, jobs = new Jobs(), sdk: SDK = { 
       const window = req.query.window === undefined ? undefined : z.coerce.number().int().min(1).max(5000).parse(req.query.window);
       const offset = z.coerce.number().int().min(0).default(0).parse(req.query.offset);
       const end = req.query.end === undefined ? undefined : z.coerce.number().int().min(0).parse(req.query.end);
-      send(await codex().messagePage(s.sessionId, { window, offset: window === undefined ? offset : 0, end, fromStart: req.query.from === 'start' }));
+      send(await codex().messagePage(s.sessionId, { window, offset: req.query.from === 'start' || window === undefined ? offset : 0, end, fromStart: req.query.from === 'start' }));
       return;
     }
     if (provider==='copilot'||provider==='gemini') {
       const all = await (provider==='gemini'?gemini():copilot()).messages(s.sessionId);
       if (req.query.window !== undefined) {
         const size = z.coerce.number().int().min(1).max(5000).parse(req.query.window);
+        const offset = z.coerce.number().int().min(0).default(0).parse(req.query.offset);
         const end = req.query.end === undefined ? all.length : z.coerce.number().int().min(0).parse(req.query.end);
         const available = Math.min(end, all.length), fromStart = req.query.from === 'start';
-        const stop = fromStart ? Math.min(size, available) : available, start = fromStart ? 0 : Math.max(0, stop - size);
-        send({ messages: all.slice(start, stop), previous: start || null, next: fromStart && stop < available ? stop : null, total: all.length });
+        const start = fromStart ? Math.min(offset, available) : Math.max(0, available - size);
+        const stop = fromStart ? Math.min(start + size, available) : available;
+        send({ messages: all.slice(start, stop), start, stop, previous: start || null, next: fromStart && stop < available ? stop : null, total: all.length });
       } else {
         const offset = z.coerce.number().int().min(0).default(0).parse(req.query.offset);
         send({ messages: all.slice(offset, offset + 100), next: all.length > offset + 100 ? offset + 100 : null });
@@ -793,12 +795,14 @@ export async function createApp(config: Config, jobs = new Jobs(), sdk: SDK = { 
     }
     if (req.query.window !== undefined) {
       const size = z.coerce.number().int().min(1).max(5000).parse(req.query.window);
+      const offset = z.coerce.number().int().min(0).default(0).parse(req.query.offset);
       const end = req.query.end === undefined ? undefined : z.coerce.number().int().min(0).parse(req.query.end);
       const all = await historyReads(JSON.stringify([provider, s.sessionId, s.cwd]), () => sdk.getSessionMessages(s.sessionId, { dir: s.cwd }));
       const available = Math.min(end ?? all.length, all.length);
       const fromStart = req.query.from === 'start';
-      const stop = fromStart ? Math.min(size, available) : available, start = fromStart ? 0 : Math.max(0, stop - size);
-      send({ messages: all.slice(start, stop).map(normalize).filter(Boolean), previous: start || null, next: fromStart && stop < available ? stop : null, total: all.length });
+      const start = fromStart ? Math.min(offset, available) : Math.max(0, available - size);
+      const stop = fromStart ? Math.min(start + size, available) : available;
+      send({ messages: all.slice(start, stop).map(normalize).filter(Boolean), start, stop, previous: start || null, next: fromStart && stop < available ? stop : null, total: all.length });
       return;
     }
     const offset = z.coerce.number().int().min(0).default(0).parse(req.query.offset);

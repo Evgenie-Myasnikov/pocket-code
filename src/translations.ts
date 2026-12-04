@@ -1588,6 +1588,7 @@ export const english: Record<string, string> = {
   "Остальная история загрузится, когда ПК будет на связи": "The rest of the history loads when the PC is back online",
   "Начало чата": "Beginning of chat",
   "Выше есть ещё сообщения · прокрутите вверх": "More messages above · scroll up",
+  "Ниже есть более новые сообщения · прокрутите вниз": "Newer messages below · scroll down",
   "Повторить загрузку": "Retry loading",
   "Нет связи с ПК · черновик сохранится": "No connection to the PC · the draft is kept",
   "Повторить связь": "Retry connection",

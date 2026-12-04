@@ -1,7 +1,7 @@
 import type {ChatMessage} from '../server/types';
 import {request,type Connection} from './api';
 
-export type HistoryPage={messages:ChatMessage[];previous?:number|null;next?:number|null;total?:number;revision?:string;stale?:boolean};
+export type HistoryPage={messages:ChatMessage[];previous?:number|null;next?:number|null;start?:number;stop?:number;total?:number;revision?:string;stale?:boolean};
 type WirePage=HistoryPage&{unchanged?:boolean;delta?:boolean;order?:string[]};
 export type HistoryView={messages:ChatMessage[];window:number;fromStart:boolean;hasMore:number|null};
 const DB='pocket-chat-history-v1',BUDGET=20*1024*1024;

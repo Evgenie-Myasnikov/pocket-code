@@ -161,3 +161,76 @@ test('LimitAlert Details in desktop chat opens Desktop Settings Providers', asyn
   await alert.getByRole('button', {name: 'Details', exact: true}).click();
   await expect(page.locator('.desktop-settings .settings-detail > h2')).toHaveText('Providers');
 });
+
+test('long chat slides its display window without overflowing DOM or hitting a 5000 limit', async ({page}) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('pocket-code-language-v1', 'en');
+    const total = 650;
+    const all = Array.from({length: total}, (_, i) => ({
+      id: `m-${i}`,
+      role: i % 2 === 0 ? 'user' : 'assistant',
+      blocks: [{type: 'text', text: `Synthetic line ${i}`}]
+    }));
+    (window as any).testHistoryPage = (url: URL) => {
+      const size = Number(url.searchParams.get('window') || 100);
+      const offset = Number(url.searchParams.get('offset') || 0);
+      const endParam = url.searchParams.get('end');
+      const available = endParam === null ? total : Math.min(Number(endParam), total);
+      const fromStart = url.searchParams.get('from') === 'start';
+      const start = fromStart ? Math.min(offset, available) : Math.max(0, available - size);
+      const stop = fromStart ? Math.min(start + size, available) : available;
+      return {
+        messages: all.slice(start, stop),
+        start,
+        stop,
+        previous: start || null,
+        next: fromStart && stop < available ? stop : null,
+        total
+      };
+    };
+  });
+  await desktop(page, localOnly);
+  await page.getByRole('button', {name: /claude · Interface review/}).click();
+  await expect(page.getByText('Synthetic line 649', {exact: true})).toBeVisible();
+
+  const scroller = page.locator('.conversation');
+  const scrollUp = async () => {
+    await scroller.evaluate(el => {
+      el.scrollTop = 100;
+      el.dispatchEvent(new Event('scroll'));
+      el.scrollTop = 0;
+      el.dispatchEvent(new Event('scroll'));
+    });
+  };
+
+  // Initial 200 (450..649) -> scroll up 3 times to trigger bottom trimming (150..449).
+  await scrollUp();
+  await expect(page.locator('[data-message-id="m-350"]')).toHaveCount(1);
+  await scrollUp();
+  await expect(page.locator('[data-message-id="m-250"]')).toHaveCount(1);
+  await scrollUp();
+  await expect(page.locator('[data-message-id="m-150"]')).toHaveCount(1);
+
+  // Newest messages (450..649) were unloaded to keep DOM bounded <= 400.
+  await expect(page.locator('[data-message-id="m-649"]')).toHaveCount(0);
+  const mountedAfterUp = await page.locator('.conversation-inner > article.message').count();
+  expect(mountedAfterUp).toBeLessThanOrEqual(400);
+  await expect(page.getByText('Newer messages below · scroll down')).toBeVisible();
+  await expect(page.getByText(/Display limit reached|Достигнут предел окна/)).toHaveCount(0);
+
+  // Scroll down to load newer messages back and unload oldest ones.
+  await scroller.evaluate(el => {
+    el.scrollTop = Math.max(0, el.scrollHeight - el.clientHeight - 200);
+    el.dispatchEvent(new Event('scroll'));
+    el.scrollTop = el.scrollHeight;
+    el.dispatchEvent(new Event('scroll'));
+  });
+  await expect(page.locator('[data-message-id="m-549"]')).toHaveCount(1);
+  const mountedAfterDown = await page.locator('.conversation-inner > article.message').count();
+  expect(mountedAfterDown).toBeLessThanOrEqual(400);
+
+  // Jump straight back to the latest message.
+  await page.getByRole('button', {name: /Jump to latest messages/}).click();
+  await expect(page.locator('[data-message-id="m-649"]')).toHaveCount(1);
+  await expect(page.getByText('Newer messages below · scroll down')).toHaveCount(0);
+});

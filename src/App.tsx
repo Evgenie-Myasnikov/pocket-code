@@ -17,6 +17,7 @@ import {prepareBoardConversation,attachBoardConversation,currentBoardConversatio
 import {boardConversationHost} from './board-conversation-host';
 import {captureTextAnchor,restoreTextAnchor} from './chat-text-anchor';
 import {chatHistoryRequest,readHistoryView,writeHistoryView,recentTranscript,rememberTranscript,transcriptScope,legacyTranscriptScope} from './chat-history-cache';
+import {EMPTY_HISTORY_WINDOW,HISTORY_PAGE_SIZE,INITIAL_HISTORY_WINDOW,MAX_DISPLAY_MESSAGES,appendNewerPage,prependOlderPage,resetHistoryWindow,type HistoryWindowState,type PagePayload} from './chat-window';
 import './compact-ui.css';
 import {ProviderPicker} from './ProviderPicker';
 import {ChatSidePanel,SidePreview,type SidePanelTab} from './ChatSidePanel';
@@ -321,8 +322,13 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
     const item=target.item;
     void openSession({sessionId:item.sessionId||`pending-${item.id}`,cwd:item.cwd,summary:item.title,provider:item.provider,lastModified:item.startedAt},{id:item.id,sessionId:item.sessionId});
   },[activityTarget,provider,busy,uploading,connection]);
-  const [hasMore, setHasMore] = useStateForWorkspace<number | null>(null);
+  const [hasOlder, setHasOlder] = useStateForWorkspace<number | null>(null);
+  const [hasNewer, setHasNewer] = useStateForWorkspace<number | null>(null);
   const [loadingOlder,setLoadingOlder]=useStateForWorkspace(false);
+  const [loadingNewer,setLoadingNewer]=useStateForWorkspace(false);
+  const historyChunks=useRefForWorkspace<HistoryWindowState>(EMPTY_HISTORY_WINDOW);
+  function applyWindow(next:HistoryWindowState){historyChunks.current=next;setHistory(old=>shareMessages(old,next.messages));setHasOlder(next.hasOlder);setHasNewer(next.hasNewer);}
+  function clearWindow(){historyChunks.current=EMPTY_HISTORY_WINDOW;setHistory([]);setHasOlder(null);setHasNewer(null);}
   const pendingPosition=useRefForWorkspace<(ChatPosition & {focusFrom?: HTMLButtonElement})|null>(null);
   const paging=useRefForWorkspace<symbol|null>(null);
   const historyExpanded=useRefForWorkspace(false);
@@ -459,7 +465,7 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
   },[canRun,busy,uploading,loading,offlineQueue,pendingSend,job?.id,selected?.sessionId]);
   function acknowledgeVisibleActivity(){
     const element=scroll.current;
-    if(!element||!element.getClientRects().length||element.closest('[inert]')||document.visibilityState==='hidden'||tab!=='chats'||loading||loadingOlder||error||historyError||activityTarget||reviewOpen||agentPanel||outputsOpen)return;
+    if(!element||!element.getClientRects().length||element.closest('[inert]')||document.visibilityState==='hidden'||tab!=='chats'||loading||loadingOlder||loadingNewer||error||historyError||activityTarget||reviewOpen||agentPanel||outputsOpen)return;
     if(element.scrollHeight-element.scrollTop-element.clientHeight>80)return;
     for(const item of activity.items){
       // An error stays until the task is restarted, the person writes in the chat or hides it explicitly.
@@ -475,10 +481,11 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
   const parentChatId = job?.sessionId || selected?.sessionId;
   const taskRun=useTaskRun(demo?null:connection,provider,cwd,job?.id,parentChatId,boardChat?.taskRun||embedded?.boardChat?.taskRun);
   useEffect(()=>setTaskPanel(false),[taskRun?.id]);
-  const outputMessages=useMemo(()=>uniqueMessages([...history,...(job?.errorCode!=='codex_thread_busy'?job?.messages||[]:[])]),[history,job?.messages,job?.errorCode]);
+  const atTail = hasNewer === null;
+  const outputMessages=useMemo(()=>!atTail?history:uniqueMessages([...history,...(job?.errorCode!=='codex_thread_busy'?job?.messages||[]:[])]),[atTail,history,job?.messages,job?.errorCode]);
   const jobTranscript=useMemo(()=>withLiveWrites(job?.status==='running'&&job.reasoningPreviews?.length?[...job.messages,...job.reasoningPreviews]:job?.messages||[],job?.status==='running'?job.writePreviews:undefined),[job?.messages,job?.reasoningPreviews,job?.writePreviews,job?.status]);
   const runningMessages=useMemo(()=>job?.status==='running'?new Set(jobTranscript):null,[jobTranscript,job?.status]);
-  const transcript=useMemo(()=>job?.errorCode==='codex_thread_busy'||!jobTranscript.length?history:uniqueMessages([...history,...jobTranscript]),[history,jobTranscript,job?.errorCode]);
+  const transcript=useMemo(()=>!atTail||job?.errorCode==='codex_thread_busy'||!jobTranscript.length?history:uniqueMessages([...history,...jobTranscript]),[atTail,history,jobTranscript,job?.errorCode]);
   const toolResults=useMemo(()=>{const blocks=outputMessages.flatMap(message=>message.blocks),calls=new Set(blocks.filter(b=>b.type==='tool_use').map(b=>b.id));return new Map(blocks.filter(b=>b.type==='tool_result'&&b.tool_use_id&&calls.has(b.tool_use_id)).map(b=>[b.tool_use_id!,b]));},[outputMessages]);
   const detail=useDetailMode();
   // A plan chat is its latest run, shown as an ordinary chat (prompt, reasoning, actions, answer, live while it runs) without a message field.
@@ -550,7 +557,7 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
     const status=(failure as {status?:number}).status;
     if(!connection||!(status===401||status===403||status===404&&!pendingJob))return;
     void forgetChatTranscripts(connection,provider,[sessionId],'unavailable');
-    setHistory([]);setJob(null);setHasMore(null);
+    clearWindow();setJob(null);
   }
   const api = <T,>(endpoint:string,data?:unknown):Promise<T>=>data===undefined&&/^\/sessions\/[^/]+\/messages\?/.test(endpoint)?chatHistoryRequest(connection!,endpoint,historyScope) as Promise<T>:request<T>(connection!,endpoint,data);
   const [libraryRevision,setLibraryRevision]=useState(0);
@@ -573,7 +580,7 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
         setOfflineQueue(old=>old.some(item=>ids.has(item.key))?old.filter(item=>!ids.has(item.key)):old);
         if(parentChatId&&ids.has(parentChatId)){
           navigation.current++;paging.current=null;pendingPosition.current=null;scrollAnchor.current=null;
-          setSelected(null);setHistory([]);setJob(null);setHasMore(null);setLoading(false);setLoadingOlder(false);
+          setSelected(null);clearWindow();setJob(null);setLoading(false);setLoadingOlder(false);setLoadingNewer(false);
           restoreDraft(`new:${cwd}`);setHistoryError('');setError('');setTakeover(false);setChatViewOpen(false);
           setReviewOpen(false);setOutputsOpen(false);setAgentPanel(null);setReadingMode(false);
           if(activeSurface.current.provider===provider){
@@ -752,19 +759,19 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
     if(Array.isArray(cached)){setSessions(cached);setSessionsLoaded(true);}
   },[cacheScope,provider,demo]);
   useLayoutEffect(()=>{
-    if(historyScope&&!demo&&parentChatId&&!loading&&!fromStart&&!historyError&&!error)
-      rememberTranscript(historyScope,provider,parentChatId,outputMessages,historyWindow.current,hasMore,job?.id);
-  },[historyScope,provider,demo,parentChatId,outputMessages,loading,fromStart,historyError,error,hasMore,job?.id]);
+    if(historyScope&&!demo&&parentChatId&&!loading&&!fromStart&&hasNewer===null&&!historyError&&!error)
+      rememberTranscript(historyScope,provider,parentChatId,outputMessages,historyWindow.current,hasOlder,job?.id);
+  },[historyScope,provider,demo,parentChatId,outputMessages,loading,fromStart,hasNewer,historyError,error,hasOlder,job?.id]);
   useEffect(()=>{
-    if(!historyScope||demo||!selected||loading||fromStart||historyError||error)return;
+    if(!historyScope||demo||!selected||loading||fromStart||hasNewer!==null||historyError||error)return;
     const timer=setTimeout(()=>writeChatCache(historyScope,provider,'chat:'+selected.sessionId,outputMessages.slice(-200)),400);
     return()=>clearTimeout(timer);
-  },[historyScope,provider,demo,selected?.sessionId,outputMessages,loading,fromStart,historyError,error]);
+  },[historyScope,provider,demo,selected?.sessionId,outputMessages,loading,fromStart,hasNewer,historyError,error]);
   useEffect(()=>{
-    if(!historyScope||demo||!selected||loading||historyError||error)return;
-    const timer=setTimeout(()=>void writeHistoryView(historyScope,provider,selected.sessionId,{messages:history,window:historyWindow.current,fromStart,hasMore}),800);
+    if(!historyScope||demo||!selected||loading||hasNewer!==null||historyError||error)return;
+    const timer=setTimeout(()=>void writeHistoryView(historyScope,provider,selected.sessionId,{messages:history,window:historyWindow.current,fromStart,hasMore:hasOlder}),800);
     return()=>clearTimeout(timer);
-  },[historyScope,provider,demo,selected?.sessionId,history,loading,fromStart,hasMore,historyError,error]);
+  },[historyScope,provider,demo,selected?.sessionId,history,loading,fromStart,hasOlder,hasNewer,historyError,error]);
   useEffect(() => {
     if (!connection || demo) return;
     let cancelled = false;
@@ -820,47 +827,47 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
     // replies written from the PC or another device still appear. Messages are merged by ID, without duplicates.
     // A finished turn with no answer (a slash command) has nothing to hand over either.
     const settled = job?.status === 'stopped' || job?.status === 'error' || job?.status === 'done' && !job.messages.some(message => message.role === 'assistant'), target = settled && job?.sessionId || selected?.sessionId;
-    if (!connection || !target || target.startsWith('pending-') || job && job.errorCode !== 'codex_thread_busy' && !settled || demo || loading || loadingOlder || busy || tab !== 'chats') return;
+    if (!connection || !target || target.startsWith('pending-') || job && job.errorCode !== 'codex_thread_busy' && !settled || demo || loading || loadingOlder || loadingNewer || busy || tab !== 'chats') return;
     let cancelled = false;
     const epoch = navigation.current;
     async function sync() {
       // A bounded tail response can omit pages already loaded for reading. Keep
       // that snapshot until the reader returns to the latest end.
-      if(historyExpanded.current&&(fromStart||!nearBottom.current))return;
+      if(hasNewer!==null||historyExpanded.current&&(fromStart||!nearBottom.current))return;
       try {
         const window=historyWindow.current;
         const data = await chatHistoryRequest(connection!, `/sessions/${encodeURIComponent(target!)}/messages?provider=${provider}&window=${window}${fromStart ? '&from=start' : ''}`,historyScope);
         if(data.stale)return;
-        if (!cancelled && epoch === navigation.current && !sending.current && !paging.current && window===historyWindow.current && !(historyExpanded.current&&(fromStart||!nearBottom.current))) {setHistory(old=>shareMessages(old,uniqueMessages(data.messages)));setHasMore((fromStart ? data.next : data.previous)??null);setHistoryError('');}
+        if (!cancelled && epoch === navigation.current && !sending.current && !paging.current && window===historyWindow.current && hasNewer===null && !(historyExpanded.current&&(fromStart||!nearBottom.current))) {applyWindow(resetHistoryWindow(data,fromStart?0:null));setHistoryError('');}
       } catch (e) {if (!cancelled&&epoch===navigation.current){clearDeniedHistory(e,target!);setHistoryError((e as Error).message);}}
     }
     const stop=startVisiblePoll(sync,3000,false,document,hostGate(connection.url));
     return () => {cancelled = true;stop();};
-  }, [connection, historyScope, selected?.sessionId, job?.id, job?.errorCode, job?.status, job?.sessionId, demo, loading, loadingOlder, busy, tab, fromStart, provider]);
+  }, [connection, historyScope, selected?.sessionId, job?.id, job?.errorCode, job?.status, job?.sessionId, demo, loading, loadingOlder, loadingNewer, busy, tab, fromStart, hasNewer, provider]);
   useEffect(() => {
     // Keep the live answer until the host has flushed it to session history.
     // Only then can normal desktop history polling take over without duplicates.
-    if (!connection || demo || job?.status !== 'done' || !job.sessionId || busy || loading || loadingOlder || fromStart || tab !== 'chats') return;
+    if (!connection || demo || job?.status !== 'done' || !job.sessionId || busy || loading || loadingOlder || loadingNewer || fromStart || hasNewer !== null || tab !== 'chats') return;
     const completed = job, lastAnswer = [...completed.messages].reverse().find(message => message.role === 'assistant');
     if (!lastAnswer) return;
     const epoch = navigation.current;
     let cancelled = false;
     async function syncCompleted() {
-      if(historyExpanded.current&&(fromStart||!nearBottom.current))return;
+      if(hasNewer!==null||historyExpanded.current&&(fromStart||!nearBottom.current))return;
       try {
         const window=historyWindow.current;
         const data = await chatHistoryRequest(connection!, `/sessions/${encodeURIComponent(completed.sessionId!)}/messages?provider=${provider}&window=${window}`,historyScope);
         if(data.stale)return;
-        if (cancelled || epoch !== navigation.current || sending.current || paging.current || window!==historyWindow.current || historyExpanded.current&&(fromStart||!nearBottom.current)) return;
+        if (cancelled || epoch !== navigation.current || sending.current || paging.current || window!==historyWindow.current || hasNewer!==null || historyExpanded.current&&(fromStart||!nearBottom.current)) return;
         if (data.messages.some(message => message.id === lastAnswer!.id)) {
-          setHistory(old=>shareMessages(old,uniqueMessages(data.messages)));setHasMore(data.previous??null);setHistoryError('');setJob(null);
+          applyWindow(resetHistoryWindow(data));setHistoryError('');setJob(null);
           setSelected(old => old?.scheduled ? {...old,sessionId:completed.sessionId!} : old?.sessionId === completed.sessionId ? old : sessionsNow.current.find(session => session.sessionId === completed.sessionId&&(session.account||'')===(completed.account||'')) || {sessionId:completed.sessionId!,provider,cwd:completed.cwd,summary:t("Текущая задача"),lastModified:completed.startedAt,account:completed.account});
           return false;
         }
       } catch (error) {if (!cancelled && epoch === navigation.current){clearDeniedHistory(error,completed.sessionId!,true);setHistoryError((error as Error).message);}}
     }
     const stop=startVisiblePoll(syncCompleted,3000,true,document,hostGate(connection.url));return () => {cancelled=true;stop();};
-  },[connection,provider,historyScope,job?.id,job?.status,demo,busy,loading,loadingOlder,fromStart,tab]);
+  },[connection,provider,historyScope,job?.id,job?.status,demo,busy,loading,loadingOlder,loadingNewer,fromStart,hasNewer,tab]);
   // A hidden chat (display:none) loses its scroll offset. Before the first paint after it is shown again,
   // land on the latest message when the chat was following it, otherwise where the person was reading.
   const chatShown=tab==='chats'&&(embedded?embedded.visible!==false:mobileChat);
@@ -910,46 +917,60 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
     if(value&&document.activeElement instanceof HTMLElement)document.activeElement.blur();
     captureScrollAnchor(false);nearBottom.current=false;setReadingMode(value);
   }
-  async function extendHistory() {
-    if(!connection||!selected||demo||loading||busy||paging.current||hasMore===null||historyWindow.current>=5000)return;
-    const epoch=navigation.current,nextWindow=Math.min(5000,historyWindow.current+100),requestId=Symbol('history-page');
-    paging.current=requestId;setLoadingOlder(true);
+  async function extendHistory(direction:'older'|'newer'='older') {
+    const cursor=direction==='older'?hasOlder:hasNewer;
+    if(!connection||!selected||demo||loading||busy||paging.current||cursor===null)return;
+    const epoch=navigation.current,requestId=Symbol('history-page');
+    paging.current=requestId;if(direction==='older')setLoadingOlder(true);else setLoadingNewer(true);
     try {
       const active=job?.errorCode==='codex_thread_busy'?null:job;
-      const query=provider==='codex'
-        ? fromStart ? `offset=${hasMore}${active?`&end=${active.baseMessageCount}`:''}` : `window=100&end=${hasMore}`
-        : `window=${nextWindow}${fromStart?'&from=start':''}${active?`&end=${active.baseMessageCount}`:''}`;
-      const data=await api<{messages:ChatMessage[];previous:number|null;next:number|null}>(`/sessions/${encodeURIComponent(selected.sessionId)}/messages?provider=${provider}&${query}`);
-      if(epoch!==navigation.current||paging.current!==requestId)return;
-      captureScrollAnchor(!fromStart);
-      nearBottom.current=false;historyWindow.current=nextWindow;historyExpanded.current=true;
-      setHistory(old=>shareMessages(old,uniqueMessages(provider==='codex'?(fromStart?[...old,...data.messages]:[...data.messages,...old]):data.messages).slice(fromStart?0:-5000,fromStart?5000:undefined)));
-      setHasMore(fromStart?data.next:data.previous);setHistoryError('');
+      let currentCursor:number|null=cursor,currentState=historyChunks.current,loadedAny=false;
+      for(let attempt=0;attempt<5&&currentCursor!==null;attempt++){
+        const query=direction==='older'
+          ? `window=${HISTORY_PAGE_SIZE}&end=${currentCursor}`
+          : `window=${HISTORY_PAGE_SIZE}&offset=${currentCursor}&from=start${active?`&end=${active.baseMessageCount}`:''}`;
+        const data=await api<PagePayload>(`/sessions/${encodeURIComponent(selected.sessionId)}/messages?provider=${provider}&${query}`);
+        if(epoch!==navigation.current||paging.current!==requestId)return;
+        if(direction==='older'){
+          const next=prependOlderPage(currentState,data,currentCursor,MAX_DISPLAY_MESSAGES);
+          currentState=next;currentCursor=next.hasOlder;
+        }else{
+          const next=appendNewerPage(currentState,data,currentCursor,MAX_DISPLAY_MESSAGES);
+          currentState=next;currentCursor=next.hasNewer;
+        }
+        if(data.messages.length>0){loadedAny=true;break;}
+      }
+      if(!loadedAny&&currentState===historyChunks.current)return;
+      captureScrollAnchor(direction==='older');
+      nearBottom.current=false;
+      historyExpanded.current=currentState.hasNewer!==null||currentState.chunks.length>1;
+      if(direction==='newer'&&currentState.hasNewer===null){setFromStart(false);if(currentState.chunks.length<=1)historyExpanded.current=false;}
+      applyWindow(currentState);
+      setHistoryError('');
     } catch(e) {if(epoch===navigation.current){clearDeniedHistory(e,selected.sessionId);setHistoryError((e as Error).message);}}
-    finally {if(paging.current===requestId){paging.current=null;setLoadingOlder(false);}}
+    finally {if(paging.current===requestId){paging.current=null;if(direction==='older')setLoadingOlder(false);else setLoadingNewer(false);}}
   }
-  async function loadHistory(s: Session, active: JobView | null, epoch: number, older = false, beginning = fromStart, warm=false) {
-    if (older) historyWindow.current = Math.min(5000, historyWindow.current + 100);
+  async function loadHistory(s: Session, active: JobView | null, epoch: number, _older = false, beginning = fromStart, warm=false) {
     if(active?.errorCode==='codex_thread_busy')active=null;
     const scope=transcriptScope(cacheScope,connection,s.account??account);
-    const data = await chatHistoryRequest(connection!,`/sessions/${encodeURIComponent(s.sessionId)}/messages?provider=${provider}&window=${historyWindow.current}${beginning ? '&from=start' : ''}${active ? `&end=${active.baseMessageCount}` : ''}`,scope,cached=>{if(warm||epoch!==navigation.current||historyExpanded.current&&(fromStart||!nearBottom.current))return;setHistory(old=>shareMessages(old,uniqueMessages(cached.messages)));setHasMore(beginning?cached.next??null:cached.previous??null);});
+    const data = await chatHistoryRequest(connection!,`/sessions/${encodeURIComponent(s.sessionId)}/messages?provider=${provider}&window=${historyWindow.current}${beginning ? '&from=start' : ''}${active ? `&end=${active.baseMessageCount}` : ''}`,scope,cached=>{if(warm||epoch!==navigation.current||historyExpanded.current&&(fromStart||!nearBottom.current))return;applyWindow(resetHistoryWindow(cached,beginning?0:null));});
     if (epoch !== navigation.current || warm&&data.stale || historyExpanded.current&&(fromStart||!nearBottom.current)) return;
     if(warm&&!nearBottom.current)captureScrollAnchor(false);
-    setHistory(old=>shareMessages(old,uniqueMessages(data.messages)));setHasMore((beginning ? data.next : data.previous)??null);setHistoryError('');
+    applyWindow(resetHistoryWindow(data,beginning?0:null));setHistoryError('');
   }
   async function jumpHistory(beginning: boolean, focusFrom?: HTMLButtonElement) {
     if (loading || busy) return;
     pendingPosition.current=null;historyExpanded.current=false;
     const epoch = ++navigation.current;
-    paging.current=null;setLoadingOlder(false);scrollAnchor.current=null;
+    paging.current=null;setLoadingOlder(false);setLoadingNewer(false);scrollAnchor.current=null;
     nearBottom.current = false;setLoading(true);
     try {
-      if (selected && !demo) {historyWindow.current = 100;await loadHistory(selected, job, epoch, false, beginning);}
+      if (selected && !demo) {historyWindow.current = HISTORY_PAGE_SIZE;await loadHistory(selected, job, epoch, false, beginning);}
       if (epoch !== navigation.current) return;
       setFromStart(beginning);setShowScrollActions(beginning);
       // Restore in the existing layout effect, before paint. A delayed RAF could
       // override a user's next scroll and prevent loading the following page.
-      pendingPosition.current={top:0,window:100,fromStart:beginning,bottom:!beginning,focusFrom};
+      pendingPosition.current={top:0,window:HISTORY_PAGE_SIZE,fromStart:beginning,bottom:!beginning,focusFrom};
     } catch (e) {if(connectivityError(e))setHistoryError((e as Error).message);else setError((e as Error).message);} finally
     {if (epoch === navigation.current) setLoading(false);}
   }
@@ -997,34 +1018,34 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
   async function openSession(s: Session, activeJob?: Pick<JobView,'id'|'sessionId'>,context?:BoardChat) {
     if (busy || uploading) return;
     setReviewOpen(false);setReviewPaths(undefined);
-    rememberPosition();rememberDraft();setBoardChat(context||null);setBoardMissing(false);releasePending(true);setReadingMode(false);paging.current=null;setLoadingOlder(false);scrollAnchor.current=null;
+    rememberPosition();rememberDraft();setBoardChat(context||null);setBoardMissing(false);releasePending(true);setReadingMode(false);paging.current=null;setLoadingOlder(false);setLoadingNewer(false);scrollAnchor.current=null;
     historyExpanded.current=false;
     // A chat continues with the provider it was started with: the PC's Claude sign-in or its custom provider.
     // Chats opened from a running task, a notification, a board or a new turn arrive without the account: look it up, and keep the current provider when it is unknown.
     if(provider==='claude'&&!demo){const owner=jobs.find(j=>activeJob&&j.id===activeJob.id||j.sessionId===s.sessionId),listed=sessions.find(x=>x.sessionId===s.sessionId),owned=s.account??(owner?.account||listed?.account||(owner||listed?'':customAccount));s={...s,account:owned};if(!embedded?.pointChat&&owned!==customAccount)setCustomAccount(owned);}
     const epoch = ++navigation.current;setSelected(s);projectChosen.current=true;setCwd(s.cwd || health!.roots[0]);setMobileChat(true);setTab('chats');
-    const savedPosition:ChatPosition={top:0,window:200,fromStart:false,bottom:true};pendingPosition.current=savedPosition;
-    historyWindow.current = savedPosition?.window||200;setHistoryError('');setFromStart(savedPosition?.fromStart||false);setShowScrollActions(savedPosition?!savedPosition.bottom:false);lastScrollTop.current = savedPosition?.top||0;
+    const savedPosition:ChatPosition={top:0,window:INITIAL_HISTORY_WINDOW,fromStart:false,bottom:true};pendingPosition.current=savedPosition;
+    historyWindow.current = savedPosition?.window||INITIAL_HISTORY_WINDOW;setHistoryError('');setFromStart(savedPosition?.fromStart||false);setShowScrollActions(savedPosition?!savedPosition.bottom:false);lastScrollTop.current = savedPosition?.top||0;
     const scope=transcriptScope(cacheScope,connection,s.account??account);
     const warm=scope&&!demo?recentTranscript(scope,provider,s.sessionId):undefined;
     const active=activeJob||jobs.find(j=>j.sessionId===s.sessionId&&j.status==='running')||(warm?.jobId?{id:warm.jobId}:undefined);
     const legacy=legacyTranscriptScope(connection,provider,scope);
     const cached=warm?.messages??(scope&&!demo?(readChatCache<ChatMessage[]>(scope,provider,'chat:'+s.sessionId)??(legacy?readChatCache<ChatMessage[]>(legacy,provider,'chat:'+s.sessionId):null)):null);
-    if(warm){historyWindow.current=Math.max(200,warm.window);historyExpanded.current=warm.window>200;}
-    setHistory(Array.isArray(cached)?cached:[]);setJob(null);restoreDraft(activeJob?.sessionId||s.sessionId);setError('');setTakeover(false);setHasMore(warm?.hasMore??null);nearBottom.current = savedPosition?.bottom??true;
-    if (demo) {setHistory(demoMessages);return;}
+    if(warm){historyWindow.current=Math.min(MAX_DISPLAY_MESSAGES,Math.max(INITIAL_HISTORY_WINDOW,warm.window));historyExpanded.current=false;}
+    applyWindow(resetHistoryWindow({messages:Array.isArray(cached)?cached:[],previous:warm?.hasMore??null,next:null}));setJob(null);restoreDraft(activeJob?.sessionId||s.sessionId);setError('');setTakeover(false);nearBottom.current = savedPosition?.bottom??true;
+    if (demo) {applyWindow(resetHistoryWindow({messages:demoMessages,previous:null,next:null}));return;}
     setLoading(true);
     let full:JobView|null=null;
     try {
       const view=scope&&!warm?await readHistoryView(scope,provider,s.sessionId,legacy):undefined;
       if(epoch!==navigation.current)return;
-      if(view&&view.fromStart===(savedPosition?.fromStart||false)&&Array.isArray(view.messages)){historyWindow.current=Math.max(historyWindow.current,view.window);historyExpanded.current=view.window>200||view.messages.length>200;setHistory(view.messages);setHasMore(view.hasMore);}
+      if(view&&view.fromStart===(savedPosition?.fromStart||false)&&Array.isArray(view.messages)){historyWindow.current=Math.min(MAX_DISPLAY_MESSAGES,Math.max(historyWindow.current,view.window));applyWindow(resetHistoryWindow({messages:view.messages.slice(-MAX_DISPLAY_MESSAGES),previous:view.hasMore,next:null}));}
       if(active){try{full=await api<JobView>(`/jobs/${active.id}`);}catch(e){if(s.sessionId.startsWith('pending-')||(e as {status?:number}).status!==404)throw e;}}
       if (epoch !== navigation.current) return;
       if(full&&((full.provider||'claude')!==provider||provider==='claude'&&(full.account||'')!==(s.account||'')))throw Object.assign(new Error(t('Чат относится к другому рабочему пространству.')),{status:403});
       // Keep cached preceding turns while the base page refreshes. The live job
       // owns its message IDs, so remove only overlaps instead of blanking history.
-      if(full){const liveIds=new Set(full.messages.map(message=>message.id));setHistory(old=>old.filter(message=>!liveIds.has(message.id)));}
+      if(full){const liveIds=new Set(full.messages.map(message=>message.id));const filtered=historyChunks.current.messages.filter(message=>!liveIds.has(message.id));applyWindow(resetHistoryWindow({messages:filtered,previous:historyChunks.current.hasOlder,next:null}));}
       setJob(full);setTakeover(Boolean(full));
       const resolved=full?.sessionId?{...s,sessionId:full.sessionId,cwd:full.cwd}:s;
       if(resolved.sessionId!==s.sessionId){setSelected(resolved);setPendingSend(old=>old?.opening&&old.key===s.sessionId?{...old,key:resolved.sessionId}:old);}
@@ -1034,8 +1055,8 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
   function newChat(project = cwd,context?:BoardChat) {
     if (busy || uploading) return;
     rememberPosition();
-    rememberDraft();setBoardChat(context||null);setBoardMissing(false);releasePending(true);setReadingMode(false);paging.current=null;setLoadingOlder(false);scrollAnchor.current=null;navigation.current++;setSelected(null);setHistory([]);setJob(null);restoreDraft(`new:${project}`);setError('');setHasMore(null);
-    historyExpanded.current=false;historyWindow.current = 100;setHistoryError('');setFromStart(false);setShowScrollActions(false);lastScrollTop.current = 0;
+    rememberDraft();setBoardChat(context||null);setBoardMissing(false);releasePending(true);setReadingMode(false);paging.current=null;setLoadingOlder(false);setLoadingNewer(false);scrollAnchor.current=null;navigation.current++;setSelected(null);clearWindow();setJob(null);restoreDraft(`new:${project}`);setError('');
+    historyExpanded.current=false;historyWindow.current = HISTORY_PAGE_SIZE;setHistoryError('');setFromStart(false);setShowScrollActions(false);lastScrollTop.current = 0;
     pendingPosition.current=null;projectChosen.current=true;setCwd(project);setMobileChat(true);setTab('chats');setTakeover(true);setLoading(false);
   }
   function requestBranch(id:string,regenerate:boolean){
@@ -1172,6 +1193,7 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
     if(visible){
       consume();
       nearBottom.current=true;
+      if(selected&&!demo&&(fromStart||hasNewer!==null)){historyExpanded.current=false;setFromStart(false);historyWindow.current=INITIAL_HISTORY_WINDOW;void loadHistory(selected,job,navigation.current,false,false).catch(()=>{});}
       setOutgoing({key,text,files:submittedFiles});
       requestAnimationFrame(()=>bottom.current?.scrollIntoView({block:'end'}));
     }
@@ -1241,8 +1263,8 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
       if(!sessionId)embedded?.pointChat?.onAccepted(next,text.slice(0,200));
       if (epoch !== navigation.current) return;
       // Freeze the displayed history before the next turn; the server saves full history independently.
-      if(payload?.branch){setHistory(payload.branch.history);setSelected(sessionId?{sessionId,cwd,summary:text.slice(0,200),lastModified:Date.now(),...(account?{account}:{})}:null);setHasMore(null);setBoardChat(null);rememberDraft();if(embedded&&next.sessionId)embedded.onCreated?.({sessionId:next.sessionId,cwd,summary:text.slice(0,200),lastModified:Date.now(),...(next.account?{account:next.account}:{})},next);}
-      else if (job && job.errorCode!=='codex_thread_busy') setHistory((old) => [...old, ...job.messages]);
+      if(payload?.branch){applyWindow(resetHistoryWindow({messages:payload.branch.history,previous:null,next:null}));setSelected(sessionId?{sessionId,cwd,summary:text.slice(0,200),lastModified:Date.now(),...(account?{account}:{})}:null);setBoardChat(null);rememberDraft();if(embedded&&next.sessionId)embedded.onCreated?.({sessionId:next.sessionId,cwd,summary:text.slice(0,200),lastModified:Date.now(),...(next.account?{account:next.account}:{})},next);}
+      else if (job && job.errorCode!=='codex_thread_busy') applyWindow(resetHistoryWindow({messages:[...historyChunks.current.messages,...job.messages].slice(-MAX_DISPLAY_MESSAGES),previous:historyChunks.current.hasOlder,next:null}));
       if(provider==='codex')submissions.current!.set(next.id,{key,text,attachments:files});
       setRejectedDrafts(old=>{const next={...old};delete next[key];return next;});
       setJob(next);setTakeover(true);retry.current = null;nearBottom.current = true;
@@ -1353,7 +1375,7 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
       {!docked&&reviewOpen && tab==='chats' && (!embedded||embedded.visible!==false) && connection && reviewCwd && createPortal(<Review key={reviewContext} connection={connection} cwd={reviewCwd} taskRunId={taskRun?.id} initialMode={availableReview?.mode} onlyPaths={reviewPaths} onQuote={quoteToDraft} onClose={()=>{setReviewOpen(false);setReviewPaths(undefined);}}/>,document.querySelector('.desktop-app')||document.body)}
       {taskPanel&&taskRun&&connection&&<TaskRunPanel key={taskRun.id} connection={connection} initial={taskRun} onClose={()=>setTaskPanel(false)} onChat={(_run,followUp)=>{setTaskPanel(false);if(followUp)appendDraft(followUp);}} onBoard={target=>{if(embedded?.onBoard)embedded.onBoard(target);else{setNoticeTarget(target);setLocalBoards(true);setTab('workspace');}}}/>}
       {!docked&&agentPanel && connection && parentChatId && provider!=='gemini' && <Subagents key={`${provider}-${parentChatId}`} connection={connection} provider={provider} parentId={parentChatId} initialAgent={agentPanel.initial} initialAgentId={agentPanel.initial?.id} onClose={()=>setAgentPanel(null)}/>}
-      {!docked&&outputsOpen && connection && <ChatOutputs provider={provider} sessionId={parentChatId||undefined} key={`${provider}:${parentChatId||cwd}`} connection={connection} cwd={cwd} messages={outputMessages} onClose={()=>setOutputsOpen(false)} hasMore={hasMore!==null&&historyWindow.current<5000} loadingMore={loadingOlder} onLoadMore={()=>void extendHistory()} />}
+      {!docked&&outputsOpen && connection && <ChatOutputs provider={provider} sessionId={parentChatId||undefined} key={`${provider}:${parentChatId||cwd}`} connection={connection} cwd={cwd} messages={outputMessages} onClose={()=>setOutputsOpen(false)} hasMore={hasOlder!==null} loadingMore={loadingOlder} onLoadMore={()=>void extendHistory('older')} />}
       {docked&&activePreview&&connection&&embedded?.visible!==false&&<ChatSidePanel tabs={sideTabs} active={activePreview.id} expanded={sideExpanded} onSelect={setPreview} onExpand={()=>setSideExpanded(value=>!value)} onClose={closeSide} onCloseTab={closePreview} onRefresh={()=>setPreviewRevision(value=>value+1)}>
         <FileWithChanges key={activePreview.id} change={activePreview.change}><FilePreview docked connection={connection} root={activePreview.root} path={activePreview.path} scoped revision={previewRevision} onClose={()=>closePreview(activePreview.id)}/></FileWithChanges>
       </ChatSidePanel>}
@@ -1397,15 +1419,15 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
             }}/>
           </div>
         </div>}/> : contentTab === 'connection' ? connectView() : onboardingVisible ? connectView(true) : contentTab === 'workspace' ? (boardPane?null:<div className="center-message">{t('Подключитесь к ПК в настройках')}</div>) : (contentTab === 'files'||contentTab==='changelog') ? (connection||workspaceConnection) ? <DocumentLibrary connection={(connection||workspaceConnection)!} kind={docView} onKind={setDocView} onChat={connection?(root,prompt)=>{if(busy||uploading)return;newChat(root);setDraft(prompt);}:undefined} onFolderChat={connection?path=>newChat(path):undefined}/> : <div className="center-message">{t("Файлы доступны после подключения к ПК.")}</div> : contentTab === 'settings' ? <SettingsPanel connectionPanel={connectView()} online={!!pcStatus?.online} workspaceSelector={workspacePicker('settings')} page={settingsPage} onPage={page=>{setSettingsSubpage(null);setSettingsPage(page);}} subpageRequest={settingsSubpage} provider={provider} connection={connection} computerName={health.name} networkError={networkError} roots={projectRoots} cwd={cwd} onProject={root=>{newChat(root);setTab('settings');setSettingsPage('workspace');}} appearance={appearanceSettings} codexAccess={codexAccess} onCodexAccess={setCodexAccess} budget={budget} onBudget={setBudget}/> : <>
-        <ThreadPrimitive.Viewport className="conversation" ref={scroll} autoScroll={followLatest} scrollToBottomOnInitialize={false} scrollToBottomOnThreadSwitch={false} style={{overflowAnchor:'none'}} onScroll={() => {const el = scroll.current!;if(!el.getClientRects().length||tab!=='chats')return;const previous=lastScrollTop.current;nearBottom.current = el.scrollHeight-el.scrollTop-el.clientHeight<80;setShowScrollActions(fromStart||!nearBottom.current);lastScrollTop.current = el.scrollTop;markScrolling();rememberPosition();acknowledgeVisibleActivity();if(fromStart?el.scrollTop>previous&&nearBottom.current:el.scrollTop<previous&&el.scrollTop<=40)void extendHistory();}}>
+        <ThreadPrimitive.Viewport className="conversation" ref={scroll} autoScroll={followLatest} scrollToBottomOnInitialize={false} scrollToBottomOnThreadSwitch={false} style={{overflowAnchor:'none'}} onScroll={() => {const el = scroll.current!;if(!el.getClientRects().length||tab!=='chats')return;const previous=lastScrollTop.current;nearBottom.current = el.scrollHeight-el.scrollTop-el.clientHeight<80;setShowScrollActions(fromStart||hasNewer!==null||!nearBottom.current);lastScrollTop.current = el.scrollTop;markScrolling();rememberPosition();acknowledgeVisibleActivity();if(hasOlder!==null&&el.scrollTop<previous&&el.scrollTop<=40)void extendHistory('older');else if(hasNewer!==null&&el.scrollTop>previous&&nearBottom.current)void extendHistory('newer');}}>
           <div className="conversation-inner" tabIndex={-1}>{selected&&!demo&&unreachable&&history.length>0&&<p className="muted history-meta" role="status">{t("Офлайн · сохранённая копия")}</p>}{selected?.readOnly && <p className="info-card">{t("Только просмотр. Чтобы продолжить чат и работать с файлами, запустите сервер с папкой этого проекта: ")}{cwd}</p>}{demo&&<div className="conversation-date"><span />{t("ПРИМЕР РАЗГОВОРА")}<span /></div>}
             {/* A chat just started already shows its message and the running turn: no placeholder over them, so nothing jumps. */}
             {loading && (!history.length&&!job?.messages?.length&&!job?.partial&&!pendingSend?<ChatHistorySkeleton desktop={Boolean(embedded)}/>:history.length?<p className="history-page-status muted" role="status">{embedded?t("Загружаем историю…"):t("Загружаем историю с ПК…")}</p>:null)}
             {!loading && !visibleOutgoing && !history.length && !job && !selected && taskRun && <section className="task-chat-card" aria-label={t('Задача')}><button type="button" className={'task-chat-stage task-stage-text task-stage-'+taskDisplayStage(taskRun)} onClick={()=>setTaskPanel(true)}>{taskRunStageLabel(taskRun)}</button><h2>{taskRun.title}</h2>{taskRun.worktree&&<p className="task-chat-branch"><code>{taskRun.worktree.branch}</code></p>}{(taskRun.noteSnapshot?.description||'').trim()&&<p className="task-chat-criteria">{(taskRun.noteSnapshot?.description||'').trim().split('\n').slice(0,4).join('\n')}</p>}<p className="muted">{t('Проверьте подготовленный запрос и отправьте его, чтобы агент начал. Сам он не отправляется.')}</p></section>}
             {!loading && selected && !history.length && !job && (unreachable||historyError&&hostDown(reach)?<div className="offline-empty muted" role="status"><p>{embedded?t('История чата загрузится, когда локальный сервер будет доступен.'):t("Этот чат ещё не сохранён на телефоне. Он загрузится, когда ПК будет доступен.")}</p><button className="secondary" onClick={()=>{retryNow();if(selected)void openSession(selected);}}>{t("Повторить")}</button></div>:<p className="muted">{t("В локальной истории пока нет сообщений. Проверьте, что этот чат открыт в {0} на ПК.",engineName)}</p>)}
-            {selected&&!planned&&!loading&&(history.length>0||!unreachable)&&(loadingOlder||historyError||hasMore!==null&&(unreachable||!fromStart))&&<p className="history-page-status muted" role="status" aria-live="polite">{loadingOlder?<span className="history-loading"><LoaderCircle size={16} aria-hidden="true"/>{t('Загружаем сообщения…')}</span>:historyError?<>{t('Не удалось обновить историю')}{!unreachable&&<small className="history-error-reason">{t(historyError)}</small>}</>:unreachable?(embedded?t('Остальная история загрузится, когда локальный сервер будет доступен'):t('Остальная история загрузится, когда ПК будет на связи')):t('Выше есть ещё сообщения · прокрутите вверх')}{historyError&&hasMore!==null&&!unreachable&&<button className="text-button" onClick={()=>void extendHistory()}>{t('Повторить загрузку')}</button>}</p>}
-            {hasMore !== null && historyWindow.current >= 5000 && <p className="muted" role="status">{t("Достигнут предел окна: 5000 сообщений")}</p>}
-            <MessageList connection={connection} cwd={cwd} key={`${provider}-${navigation.current}`} jobId={job?.id} provider={provider} messages={shownTranscript} partialText={job?.errorCode!=='codex_thread_busy'?job?.partial:undefined} streaming={running&&!runUnknown} toolResults={toolResults} runningMessages={runningMessages} agents={agentMap} onSubagent={connection&&parentChatId ? openSubagent : undefined} mode={detail} turnChanges={changesByTurn} resultRoot={resultRoot} onReview={docked?undefined:openTurnReview}/>
+            {selected&&!planned&&!loading&&(history.length>0||!unreachable)&&(loadingOlder||historyError||hasOlder!==null)&&<p className="history-page-status muted" role="status" aria-live="polite">{loadingOlder?<span className="history-loading"><LoaderCircle size={16} aria-hidden="true"/>{t('Загружаем сообщения…')}</span>:historyError?<>{t('Не удалось обновить историю')}{!unreachable&&<small className="history-error-reason">{t(historyError)}</small>}</>:unreachable?(embedded?t('Остальная история загрузится, когда локальный сервер будет доступен'):t('Остальная история загрузится, когда ПК будет на связи')):t('Выше есть ещё сообщения · прокрутите вверх')}{historyError&&hasOlder!==null&&!unreachable&&<button className="text-button" onClick={()=>void extendHistory('older')}>{t('Повторить загрузку')}</button>}</p>}
+            <MessageList connection={connection} cwd={cwd} key={`${provider}-${navigation.current}`} jobId={job?.id} provider={provider} messages={shownTranscript} partialText={atTail&&job?.errorCode!=='codex_thread_busy'?job?.partial:undefined} streaming={atTail&&running&&!runUnknown} toolResults={toolResults} runningMessages={atTail?runningMessages:null} agents={agentMap} onSubagent={connection&&parentChatId ? openSubagent : undefined} mode={detail} turnChanges={changesByTurn} resultRoot={resultRoot} onReview={docked?undefined:openTurnReview}/>
+            {selected&&!planned&&!loading&&(loadingNewer||hasNewer!==null)&&<p className="history-page-status muted" role="status" aria-live="polite">{loadingNewer?<span className="history-loading"><LoaderCircle size={16} aria-hidden="true"/>{t('Загружаем сообщения…')}</span>:unreachable?(embedded?t('Остальная история загрузится, когда локальный сервер будет доступен'):t('Остальная история загрузится, когда ПК будет на связи')):t('Ниже есть более новые сообщения · прокрутите вниз')}{historyError&&hasNewer!==null&&!unreachable&&<button className="text-button" onClick={()=>void extendHistory('newer')}>{t('Повторить загрузку')}</button>}</p>}
             {planned&&running&&!shownTranscript.length&&!job?.partial&&<p className="plan-chat-working" role="status"><span aria-hidden="true"/>{t('Готовлю ответ…')}</p>}
             {planned&&!running&&!job&&!shownTranscript.length&&selected?.scheduledNote&&<p className="plan-chat-empty">{selected.scheduledNote}</p>}
             {job?.expiredApprovals?.map((item,index)=><p key={`expired-${index}`} className="approval-expired transcript-event" role="status">{t('Время ожидания истекло — агенту отправлен отказ')} · {item.tool}</p>)}
@@ -1422,10 +1444,10 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
             <div ref={bottom} />
           </div>
         </ThreadPrimitive.Viewport>
-        {(showScrollActions||fromStart)&&!readingMode&&<button className="scroll-latest" data-scrolling={scrolling||undefined} aria-label={unseen?t('К новым сообщениям: {0}',unseen):t('К новым сообщениям')} title={t('К новым сообщениям')} disabled={loading || busy} onClick={event=>{
+        {(showScrollActions||fromStart||hasNewer!==null)&&!readingMode&&<button className="scroll-latest" data-scrolling={scrolling||undefined} aria-label={unseen?t('К новым сообщениям: {0}',unseen):t('К новым сообщениям')} title={t('К новым сообщениям')} disabled={loading || busy} onClick={event=>{
           const transcript=scroll.current;
           const keyboardTrigger=event.detail===0?event.currentTarget:undefined;
-          if(fromStart||historyExpanded.current||!transcript){void jumpHistory(false,keyboardTrigger);return;}
+          if(fromStart||hasNewer!==null||historyExpanded.current||!transcript){void jumpHistory(false,keyboardTrigger);return;}
           nearBottom.current=true;
           transcript.scrollTo({top:transcript.scrollHeight,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
           lastScrollTop.current=transcript.scrollTop;
