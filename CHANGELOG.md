@@ -1,10 +1,12 @@
 # Changelog
 
-## Unreleased
+## [0.29.19](https://github.com/Evgenie-Myasnikov/pocket-code/compare/v0.29.18...v0.29.19) (2026-12-06)
+
+Published [0.29.19](https://github.com/Evgenie-Myasnikov/pocket-code/releases/tag/v0.29.19) from [feature/strata-like-ui](https://github.com/Evgenie-Myasnikov/pocket-code/tree/feature/strata-like-ui) at [4d03e6d](https://github.com/Evgenie-Myasnikov/pocket-code/commit/4d03e6d9f4f4fc6efca4de40545f7a51e56b19b4). Verified all four published asset digests and APK signer continuity with 0.29.18.
 
 ### Bug Fixes
 
-- Cached and coalesced paginated Codex `messagePage` reads by `(threadId, updatedAt)` in `server/codex.ts` so idle 3-second sync polls and chat switches no longer re-scan full image-heavy Codex threads from item 0 over stdio, and kept the transcript pinned to the latest message while images decode on chat open (`src/App.tsx`, cancelling immediately on user scroll). Verified with `npm.cmd run build`, 55 unit tests (`codex.test.ts`, `codex-races.test.ts`, `performance-reads.test.ts`, `chat-window.test.ts`), and 3 Edge Playwright scenarios (`chat-opening-history` cached opening, `desktop-local-chat` local-only & sliding window). Live Codex sessions and physical devices were not tested.
+- Cached and coalesced paginated Codex `messagePage` reads by `(threadId, updatedAt)` in `server/codex.ts` so idle 3-second sync polls and chat switches no longer re-scan full image-heavy Codex threads from item 0 over stdio, and kept the transcript pinned to the latest message while images decode on chat open (`src/App.tsx`, cancelling immediately on user scroll). Verified with `npm.cmd run build`, 55 unit tests (`codex.test.ts`, `codex-races.test.ts`, `performance-reads.test.ts`, `chat-window.test.ts`), 3 Edge Playwright scenarios (`chat-opening-history` cached opening, `desktop-local-chat` local-only & sliding window), and release packaging for Android (`versionCode 174`), Windows desktop, and PC host. Live Codex sessions and physical devices were not tested.
 
 ## [0.29.18](https://github.com/Evgenie-Myasnikov/pocket-code/compare/v0.29.17...v0.29.18) (2026-12-06)
 
