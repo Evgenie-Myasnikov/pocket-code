@@ -104,7 +104,7 @@ export async function chatHistoryRequest(connection:Connection,endpoint:string,s
   let wire=await request<WirePage>(connection,endpoint+known),merged=mergeHistoryDelta(cached,wire);
   if(!merged){wire=await request<WirePage>(connection,endpoint);merged=mergeHistoryDelta(undefined,wire);}
   if(!merged||!Array.isArray(merged.messages))throw Error('Invalid history synchronization response');
-  const page:HistoryPage={messages:merged.messages,previous:merged.previous,next:merged.next,total:merged.total,revision:merged.revision};
+  const page:HistoryPage={messages:merged.messages,previous:merged.previous,next:merged.next,start:merged.start,stop:merged.stop,total:merged.total,revision:merged.revision};
   if(scope&&generation===epoch&&latestRequest.get(cacheKey)===ticket)await writeRecord(cacheKey,page);
   return page;
  }catch(error){const status=(error as {status?:number}).status;if(generation===epoch&&cached&&(!status||status>=500))return {...cached,stale:true};throw error;}

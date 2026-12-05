@@ -1,9 +1,9 @@
 import type {ChatMessage} from '../server/types';
 
 export const HISTORY_PAGE_SIZE = 100;
-export const INITIAL_HISTORY_WINDOW = 200;
+export const INITIAL_HISTORY_WINDOW = 100;
 /** Maximum messages kept mounted in the chat transcript at once; opposite-end pages unload as the reader scrolls. */
-export const MAX_DISPLAY_MESSAGES = 400;
+export const MAX_DISPLAY_MESSAGES = 300;
 
 export type PagePayload = {
   messages: ChatMessage[];

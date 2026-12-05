@@ -44,8 +44,8 @@ test('sliding window unloads newest pages when scrolling up beyond MAX_DISPLAY_M
 
   assert.equal(state.hasOlder, 500);
   assert.equal(state.messages[0].id, 'msg-500');
-  assert.equal(state.hasNewer, 900);
-  assert.equal(state.messages.at(-1)!.id, 'msg-899');
+  assert.equal(state.hasNewer, 800);
+  assert.equal(state.messages.at(-1)!.id, 'msg-799');
 });
 
 test('sliding window unloads oldest pages when scrolling down and returns cleanly to the live tail', () => {
@@ -76,8 +76,8 @@ test('sliding window unloads oldest pages when scrolling down and returns cleanl
   }
 
   assert.equal(state.hasNewer, null);
-  assert.equal(state.hasOlder, 200);
-  assert.equal(state.messages[0].id, 'msg-200');
+  assert.equal(state.hasOlder, 300);
+  assert.equal(state.messages[0].id, 'msg-300');
   assert.equal(state.messages.at(-1)!.id, 'msg-599');
 });
 

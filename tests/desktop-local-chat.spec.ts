@@ -203,18 +203,18 @@ test('long chat slides its display window without overflowing DOM or hitting a 5
     });
   };
 
-  // Initial 200 (450..649) -> scroll up 3 times to trigger bottom trimming (150..449).
+  // Initial 100 (550..649) -> scroll up 3 times to trigger bottom trimming (250..549).
+  await scrollUp();
+  await expect(page.locator('[data-message-id="m-450"]')).toHaveCount(1);
   await scrollUp();
   await expect(page.locator('[data-message-id="m-350"]')).toHaveCount(1);
   await scrollUp();
   await expect(page.locator('[data-message-id="m-250"]')).toHaveCount(1);
-  await scrollUp();
-  await expect(page.locator('[data-message-id="m-150"]')).toHaveCount(1);
 
-  // Newest messages (450..649) were unloaded to keep DOM bounded <= 400.
+  // Newest messages (550..649) were unloaded to keep DOM bounded <= 300.
   await expect(page.locator('[data-message-id="m-649"]')).toHaveCount(0);
   const mountedAfterUp = await page.locator('.conversation-inner > article.message').count();
-  expect(mountedAfterUp).toBeLessThanOrEqual(400);
+  expect(mountedAfterUp).toBeLessThanOrEqual(300);
   await expect(page.getByText('Newer messages below · scroll down')).toBeVisible();
   await expect(page.getByText(/Display limit reached|Достигнут предел окна/)).toHaveCount(0);
 
@@ -225,11 +225,13 @@ test('long chat slides its display window without overflowing DOM or hitting a 5
     el.scrollTop = el.scrollHeight;
     el.dispatchEvent(new Event('scroll'));
   });
-  await expect(page.locator('[data-message-id="m-549"]')).toHaveCount(1);
+  await expect(page.locator('[data-message-id="m-649"]')).toHaveCount(1);
   const mountedAfterDown = await page.locator('.conversation-inner > article.message').count();
-  expect(mountedAfterDown).toBeLessThanOrEqual(400);
+  expect(mountedAfterDown).toBeLessThanOrEqual(300);
 
   // Jump straight back to the latest message.
+  await scrollUp();
+  await expect(page.getByRole('button', {name: /Jump to latest messages/})).toBeVisible();
   await page.getByRole('button', {name: /Jump to latest messages/}).click();
   await expect(page.locator('[data-message-id="m-649"]')).toHaveCount(1);
   await expect(page.getByText('Newer messages below · scroll down')).toHaveCount(0);

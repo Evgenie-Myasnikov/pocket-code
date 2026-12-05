@@ -701,7 +701,7 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
   const [readyChatTarget,setReadyChatTarget]=useState<string>();
   useEffect(()=>{if(!embedded||!health||!connection||busy||uploading||embeddedOpened.current===embeddedTarget)return;embeddedOpened.current=embeddedTarget;
     // The chat this view has just created is already on screen with its running turn: reopening it would clear and reload it.
-    if(embedded.session&&job?.sessionId===embedded.session.sessionId&&!selected){setSelected(embedded.session);return;}
+    if(embedded.session&&job?.sessionId===embedded.session.sessionId&&!selected){setSelected(embedded.session);embeddedDraftReady.current=true;setReadyChatTarget(embeddedTarget);return;}
    setBoardChat(embedded.boardChat||null);projectChosen.current=true;setCwd(embedded.cwd);
     if(embedded.session){void openSession(embedded.session,embedded.jobId?{id:embedded.jobId,sessionId:embedded.session.sessionId}:undefined,embedded.boardChat).then(()=>{if(embeddedOpened.current===embeddedTarget&&embedded.boardChat?.followUp)appendDraft(embedded.boardChat.prompt);});}
     else {
@@ -778,6 +778,16 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
     let cachedSessions:Session[]|null=null;
     async function refresh() {
       try {
+        if (embedded) {
+          const j = await request<JobView[]>(connection!, `/jobs?provider=${provider}`);
+          if (!cancelled) {
+            const scopedJobs = j.filter(item => !item.provider || item.provider === provider);
+            setJobs(old => shareSnapshot(old, scopedJobs));
+            setNetworkError('');
+            setSessionsLoaded(true);
+          }
+          return;
+        }
         const [sessionResult,jobResult]=await Promise.allSettled([request<Session[]>(connection!, `/sessions?provider=${provider}`),request<JobView[]>(connection!, `/jobs?provider=${provider}`)]);
         if(sessionResult.status==='rejected')throw sessionResult.reason;const s=sessionResult.value,j=jobResult.status==='fulfilled'?jobResult.value:null;
         if (!cancelled) {
@@ -881,7 +891,7 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
     el.scrollTop=position.bottom?el.scrollHeight:textTop!==undefined?textTop:message&&position.offset!==undefined?el.scrollTop+message.getBoundingClientRect().top-el.getBoundingClientRect().top-position.offset:position.top;
     lastScrollTop.current=el.scrollTop;nearBottom.current=position.bottom;setShowScrollActions(!position.bottom||fromStart);
     if(position.focusFrom&&(document.activeElement===position.focusFrom||document.activeElement===document.body))focusLatestMessage(el);
-  },[loading,history,job,provider,tab]);
+  },[loading,history,job,provider,tab,selected?.sessionId]);
   useChatReturn(selected?positionKey(historyScope,provider,selected.sessionId):'',tab==='chats'&&(embedded?embedded.visible!==false:mobileChat),running,!loading&&!busy&&!paging.current,()=>{void jumpHistory(false);});
   function rememberPosition(){const el=scroll.current;if(!el||loading||!selected||error||historyError||!el.getClientRects().length)return;const top=el.getBoundingClientRect().top,message=[...el.querySelectorAll<HTMLElement>('[data-message-id]')].find(node=>node.getBoundingClientRect().bottom>top);savePosition(positionKey(historyScope,provider,selected.sessionId),{top:el.scrollTop,window:historyWindow.current,fromStart,bottom:nearBottom.current,messageId:message?.dataset.messageId,textAnchor:message?captureTextAnchor(el,message):undefined,offset:message?message.getBoundingClientRect().top-top:undefined});}
   const persistPosition=useRef(()=>{});persistPosition.current=rememberPosition;
@@ -1031,15 +1041,16 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
     const active=activeJob||jobs.find(j=>j.sessionId===s.sessionId&&j.status==='running')||(warm?.jobId?{id:warm.jobId}:undefined);
     const legacy=legacyTranscriptScope(connection,provider,scope);
     const cached=warm?.messages??(scope&&!demo?(readChatCache<ChatMessage[]>(scope,provider,'chat:'+s.sessionId)??(legacy?readChatCache<ChatMessage[]>(legacy,provider,'chat:'+s.sessionId):null)):null);
-    if(warm){historyWindow.current=Math.min(MAX_DISPLAY_MESSAGES,Math.max(INITIAL_HISTORY_WINDOW,warm.window));historyExpanded.current=false;}
-    applyWindow(resetHistoryWindow({messages:Array.isArray(cached)?cached:[],previous:warm?.hasMore??null,next:null}));setJob(null);restoreDraft(activeJob?.sessionId||s.sessionId);setError('');setTakeover(false);nearBottom.current = savedPosition?.bottom??true;
+    if(warm){historyWindow.current=INITIAL_HISTORY_WINDOW;historyExpanded.current=false;}
+    const initialMessages=Array.isArray(cached)?cached.slice(-INITIAL_HISTORY_WINDOW):[];
+    applyWindow(resetHistoryWindow({messages:initialMessages,previous:warm?.hasMore??null,next:null}));setJob(null);restoreDraft(activeJob?.sessionId||s.sessionId);setError('');setTakeover(false);nearBottom.current = savedPosition?.bottom??true;
     if (demo) {applyWindow(resetHistoryWindow({messages:demoMessages,previous:null,next:null}));return;}
     setLoading(true);
     let full:JobView|null=null;
     try {
       const view=scope&&!warm?await readHistoryView(scope,provider,s.sessionId,legacy):undefined;
       if(epoch!==navigation.current)return;
-      if(view&&view.fromStart===(savedPosition?.fromStart||false)&&Array.isArray(view.messages)){historyWindow.current=Math.min(MAX_DISPLAY_MESSAGES,Math.max(historyWindow.current,view.window));applyWindow(resetHistoryWindow({messages:view.messages.slice(-MAX_DISPLAY_MESSAGES),previous:view.hasMore,next:null}));}
+      if(view&&view.fromStart===(savedPosition?.fromStart||false)&&Array.isArray(view.messages)){applyWindow(resetHistoryWindow({messages:view.messages.slice(-INITIAL_HISTORY_WINDOW),previous:view.hasMore,next:null}));}
       if(active){try{full=await api<JobView>(`/jobs/${active.id}`);}catch(e){if(s.sessionId.startsWith('pending-')||(e as {status?:number}).status!==404)throw e;}}
       if (epoch !== navigation.current) return;
       if(full&&((full.provider||'claude')!==provider||provider==='claude'&&(full.account||'')!==(s.account||'')))throw Object.assign(new Error(t('Чат относится к другому рабочему пространству.')),{status:403});

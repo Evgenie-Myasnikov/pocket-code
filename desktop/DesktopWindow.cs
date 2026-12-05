@@ -240,6 +240,8 @@ public sealed class PocketDesktop:Form {
     public Task Ready{get{return initialized.Task;}}
 
     [STAThread] public static void Main(string[] args){
+        System.Net.ServicePointManager.DefaultConnectionLimit=64;
+        System.Net.ServicePointManager.Expect100Continue=false;
         Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
         bool preview=Array.IndexOf(args,"--preview")>=0;
         string identity=System.Security.Principal.WindowsIdentity.GetCurrent().User.Value;
