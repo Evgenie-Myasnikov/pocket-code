@@ -531,3 +531,29 @@ test('a long Codex turn trims oldest live messages instead of stopping with Disp
   assert.equal(job.messages.at(-1)?.id, 'big-9');
   assert.equal(rpc.requests.some(r => r.method === 'turn/interrupt'), false);
 });
+
+test('paginated Codex messagePage reuses cached pages while updatedAt is unchanged and refreshes on change', async t => {
+  const { service, rpc } = await setup(t);
+  rpc.thread.historyMode = 'paginated';
+  rpc.thread.updatedAt = 1000;
+  let itemListCalls = 0, label = 'First version';
+  rpc.handler = method => {
+    if (method === 'thread/items/list') {
+      itemListCalls++;
+      return { data: [{ item: { id: 'm1', type: 'agentMessage', text: label } }], nextCursor: null };
+    }
+  };
+  const a = await service.messagePage('session-1', { window: 100 });
+  assert.equal(a.messages[0].blocks[0].text, 'First version');
+  assert.equal(itemListCalls, 1);
+
+  const b = await service.messagePage('session-1', { window: 100 });
+  assert.equal(b.messages[0].blocks[0].text, 'First version');
+  assert.equal(itemListCalls, 1, 'unchanged updatedAt must not re-scan thread/items/list');
+
+  rpc.thread.updatedAt = 2000;
+  label = 'Updated version';
+  const c = await service.messagePage('session-1', { window: 100 });
+  assert.equal(c.messages[0].blocks[0].text, 'Updated version');
+  assert.equal(itemListCalls, 2);
+});

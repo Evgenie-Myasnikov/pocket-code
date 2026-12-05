@@ -891,6 +891,15 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
     el.scrollTop=position.bottom?el.scrollHeight:textTop!==undefined?textTop:message&&position.offset!==undefined?el.scrollTop+message.getBoundingClientRect().top-el.getBoundingClientRect().top-position.offset:position.top;
     lastScrollTop.current=el.scrollTop;nearBottom.current=position.bottom;setShowScrollActions(!position.bottom||fromStart);
     if(position.focusFrom&&(document.activeElement===position.focusFrom||document.activeElement===document.body))focusLatestMessage(el);
+    if(!position.bottom)return;
+    // Images and markdown blocks can expand after the initial layout commit.
+    const stick=()=>{if(nearBottom.current){el.scrollTop=el.scrollHeight;lastScrollTop.current=el.scrollTop;}};
+    const observer=new ResizeObserver(stick),content=el.querySelector('.conversation-inner');
+    if(content)observer.observe(content);
+    const cancel=()=>{observer.disconnect();clearTimeout(timer);for(const event of ['wheel','touchstart','keydown','pointerdown'])el.removeEventListener(event,cancel);};
+    const timer=setTimeout(cancel,1000);
+    for(const event of ['wheel','touchstart','keydown','pointerdown'])el.addEventListener(event,cancel,{passive:true});
+    return cancel;
   },[loading,history,job,provider,tab,selected?.sessionId]);
   useChatReturn(selected?positionKey(historyScope,provider,selected.sessionId):'',tab==='chats'&&(embedded?embedded.visible!==false:mobileChat),running,!loading&&!busy&&!paging.current,()=>{void jumpHistory(false);});
   function rememberPosition(){const el=scroll.current;if(!el||loading||!selected||error||historyError||!el.getClientRects().length)return;const top=el.getBoundingClientRect().top,message=[...el.querySelectorAll<HTMLElement>('[data-message-id]')].find(node=>node.getBoundingClientRect().bottom>top);savePosition(positionKey(historyScope,provider,selected.sessionId),{top:el.scrollTop,window:historyWindow.current,fromStart,bottom:nearBottom.current,messageId:message?.dataset.messageId,textAnchor:message?captureTextAnchor(el,message):undefined,offset:message?message.getBoundingClientRect().top-top:undefined});}

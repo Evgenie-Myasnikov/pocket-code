@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Bug Fixes
+
+- Cached and coalesced paginated Codex `messagePage` reads by `(threadId, updatedAt)` in `server/codex.ts` so idle 3-second sync polls and chat switches no longer re-scan full image-heavy Codex threads from item 0 over stdio, and kept the transcript pinned to the latest message while images decode on chat open (`src/App.tsx`, cancelling immediately on user scroll). Verified with `npm.cmd run build`, 55 unit tests (`codex.test.ts`, `codex-races.test.ts`, `performance-reads.test.ts`, `chat-window.test.ts`), and 3 Edge Playwright scenarios (`chat-opening-history` cached opening, `desktop-local-chat` local-only & sliding window). Live Codex sessions and physical devices were not tested.
+
 ## [0.29.18](https://github.com/Evgenie-Myasnikov/pocket-code/compare/v0.29.17...v0.29.18) (2026-12-06)
 
 Published [0.29.18](https://github.com/Evgenie-Myasnikov/pocket-code/releases/tag/v0.29.18) from [feature/strata-like-ui](https://github.com/Evgenie-Myasnikov/pocket-code/tree/feature/strata-like-ui) at [cca080d](https://github.com/Evgenie-Myasnikov/pocket-code/commit/cca080d7af0278f2680eb1b7b031409e6238fced). Verified all four published asset digests and APK signer continuity with 0.29.17.

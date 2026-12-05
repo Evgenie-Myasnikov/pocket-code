@@ -53,6 +53,16 @@ export class CodexService {
   private sessionReads = coalesceReads<string, CodexSession[]>(0, 1);
   private itemReads = coalesceReads<string, { metadata: any; items: any[] }>(0, 8);
   private messageReads = coalesceReads<string, ChatMessage[]>(0, 8);
+  private pageReads = coalesceReads<string, { messages: ChatMessage[]; start: number; stop: number; previous: number | null; next: number | null }>(0, 8);
+  private pageCache = new Map<string, { id: string; updatedAt: unknown; page: { messages: ChatMessage[]; start: number; stop: number; previous: number | null; next: number | null } }>();
+  private invalidatePages(id?: string) {
+    if (!id) { this.pageCache.clear(); return; }
+    for (const [key, entry] of this.pageCache) if (entry.id === id) this.pageCache.delete(key);
+  }
+  private hasRunningJob(id: string) {
+    for (const job of this.jobs.values()) if (job.status === 'running' && job.sessionId === id) return true;
+    return false;
+  }
   private configuredRoots:string[];
   constructor(private roots: string[], private options: CodexServiceOptions = {}) {this.configuredRoots=[...roots];}
   /** Called only by the host after verifying its persisted task worktrees. */
@@ -127,6 +137,7 @@ export class CodexService {
     }
   }
   forgetSession(id:string) {
+    this.invalidatePages(id);
     for(const [jobId,job] of this.jobs)if(job.sessionId===id&&job.status!=='running')this.jobs.delete(jobId);
   }
   async forkBeforeMessage(id:string,messageId:string):Promise<string|undefined>{
@@ -210,8 +221,8 @@ export class CodexService {
   async messages(id: string): Promise<ChatMessage[]> {
     return this.messageReads(id, () => this.loadMessages(id));
   }
-  private async *historyItems(id: string) {
-    const metadata = await this.readThread(id, false, true);
+  private async *historyItems(id: string, prefetched?: any) {
+    const metadata = prefetched ?? await this.readThread(id, false, true);
     if (metadata.historyMode !== 'paginated') {
       const thread = await this.readThread(id, true, true);
       for (const turn of thread.turns || []) for (const item of turn.items || []) yield item;
@@ -234,35 +245,53 @@ export class CodexService {
     return count;
   }
   async messagePage(id: string, options: { offset?: number; window?: number; end?: number; fromStart?: boolean }) {
-    const tail = options.window !== undefined && !options.fromStart;
-    const limit = options.window ?? 100, offset = options.offset ?? 0;
-    const end = options.end ?? Infinity, budget = 12_000_000;
-    const selected: { item: any; index: number; bytes: number }[] = [];
-    let total = 0, bytes = 0, more = false;
-    for await (const item of this.historyItems(id)) {
-      if (!isCodexMessage(item)) continue;
-      const index = total++;
-      if (index >= end) { more = true; break; }
-      if (!tail && index < offset) continue;
-      const size = Buffer.byteLength(JSON.stringify(item));
-      if (!tail && selected.length && (selected.length >= limit || bytes + size > budget)) { more = true; break; }
-      selected.push({ item, index, bytes: size }); bytes += size;
-      if (tail) while (selected.length > 1 && (selected.length > limit || bytes > budget)) bytes -= selected.shift()!.bytes;
-    }
-    const messages: ChatMessage[] = [];
-    let start = selected[0]?.index ?? Math.min(offset, total), stop = start, displayBytes = 0;
-    // Tail windows keep the newest messages when local image decoding expands the payload.
-    for (const entry of tail ? [...selected].reverse() : selected) {
-      const message = await codexMessage(entry.item, [...this.roots, ...(this.options.attachmentRoots || [])]);
-      if (!message) continue;
-      const size = Buffer.byteLength(JSON.stringify(message));
-      if (messages.length && displayBytes + size > budget) { more = true; break; }
-      if (size > 16_000_000) throw new HttpError(413, 'A single Codex message is too large to display on the phone.');
-      displayBytes += size;
-      if (tail) { messages.unshift(message); start = entry.index; stop = selected[selected.length - 1].index + 1; }
-      else { messages.push(message); stop = entry.index + 1; }
-    }
-    return { messages, start, stop, previous: start || null, next: !tail && stop < end && (more || stop < total) ? stop : null };
+    const cacheKey = JSON.stringify([id, options.window ?? null, options.offset ?? 0, options.end ?? null, Boolean(options.fromStart)]);
+    return this.pageReads(cacheKey, async () => {
+      const metadata = await this.readThread(id, false, true);
+      const cacheable = metadata.historyMode === 'paginated' && metadata.updatedAt != null && metadata.status?.type !== 'active' && !this.hasRunningJob(id);
+      if (cacheable) {
+        const hit = this.pageCache.get(cacheKey);
+        if (hit && hit.updatedAt === metadata.updatedAt) {
+          this.pageCache.delete(cacheKey); this.pageCache.set(cacheKey, hit);
+          return hit.page;
+        }
+      }
+      const tail = options.window !== undefined && !options.fromStart;
+      const limit = options.window ?? 100, offset = options.offset ?? 0;
+      const end = options.end ?? Infinity, budget = 12_000_000;
+      const selected: { item: any; index: number; bytes: number }[] = [];
+      let total = 0, bytes = 0, more = false;
+      for await (const item of this.historyItems(id, metadata)) {
+        if (!isCodexMessage(item)) continue;
+        const index = total++;
+        if (index >= end) { more = true; break; }
+        if (!tail && index < offset) continue;
+        const size = Buffer.byteLength(JSON.stringify(item));
+        if (!tail && selected.length && (selected.length >= limit || bytes + size > budget)) { more = true; break; }
+        selected.push({ item, index, bytes: size }); bytes += size;
+        if (tail) while (selected.length > 1 && (selected.length > limit || bytes > budget)) bytes -= selected.shift()!.bytes;
+      }
+      const messages: ChatMessage[] = [];
+      let start = selected[0]?.index ?? Math.min(offset, total), stop = start, displayBytes = 0;
+      // Tail windows keep the newest messages when local image decoding expands the payload.
+      for (const entry of tail ? [...selected].reverse() : selected) {
+        const message = await codexMessage(entry.item, [...this.roots, ...(this.options.attachmentRoots || [])]);
+        if (!message) continue;
+        const size = Buffer.byteLength(JSON.stringify(message));
+        if (messages.length && displayBytes + size > budget) { more = true; break; }
+        if (size > 16_000_000) throw new HttpError(413, 'A single Codex message is too large to display on the phone.');
+        displayBytes += size;
+        if (tail) { messages.unshift(message); start = entry.index; stop = selected[selected.length - 1].index + 1; }
+        else { messages.push(message); stop = entry.index + 1; }
+      }
+      const page = { messages, start, stop, previous: start || null, next: !tail && stop < end && (more || stop < total) ? stop : null };
+      if (cacheable) {
+        this.pageCache.delete(cacheKey);
+        this.pageCache.set(cacheKey, { id, updatedAt: metadata.updatedAt, page });
+        while (this.pageCache.size > 16) this.pageCache.delete(this.pageCache.keys().next().value!);
+      }
+      return page;
+    });
   }
   private async loadMessages(id: string): Promise<ChatMessage[]> {
     const { items } = await this.threadItems(id);
@@ -500,6 +529,7 @@ export class CodexService {
     delete job.writePreviews;
     delete job.liveSummaries;
     job.status = status; job.acceptingEvents = false;
+    this.invalidatePages(job.sessionId);
     if (status === 'error') job.error = error || 'Codex stopped with an error.';
     for (const pending of [...job.pending.values()]) pending.finish(false);
     job.revision++;
