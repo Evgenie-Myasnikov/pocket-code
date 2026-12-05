@@ -1,10 +1,12 @@
 # Changelog
 
-## Unreleased
+## [0.29.18](https://github.com/Evgenie-Myasnikov/pocket-code/compare/v0.29.17...v0.29.18) (2026-12-06)
+
+Published [0.29.18](https://github.com/Evgenie-Myasnikov/pocket-code/releases/tag/v0.29.18) from [feature/strata-like-ui](https://github.com/Evgenie-Myasnikov/pocket-code/tree/feature/strata-like-ui) at [cca080d](https://github.com/Evgenie-Myasnikov/pocket-code/commit/cca080d7af0278f2680eb1b7b031409e6238fced). Verified all four published asset digests and APK signer continuity with 0.29.17.
 
 ### Bug Fixes
 
-- Sped up desktop chat loading and switching: raised .NET Framework `ServicePointManager.DefaultConnectionLimit` from 2 to 64 (and disabled `Expect100Continue`) in `desktop/DesktopWindow.cs` so chat switches no longer queue behind background polls; stopped embedded desktop `WorkspaceApp` in `src/App.tsx` from duplicating `DesktopApp`'s `/sessions` polling; reduced `INITIAL_HISTORY_WINDOW` to 100 and `MAX_DISPLAY_MESSAGES` to 300 in `src/chat-window.ts` without inflating initial open from prior expanded views; preserved `start`/`stop` cursors in `src/chat-history-cache.ts`; fixed `readyChatTarget` when attaching a newly created embedded chat and added `selected?.sessionId` to scroll restoration dependencies. Verified with `npm.cmd run build`, `scripts/build-desktop.ps1`, `npm.cmd run check:docs`, 18 unit tests (`chat-window`, `translation-keys`, `board-resilience`, `project-board`), and Edge Playwright suites (`desktop-local-chat` 7/7, `chat-list-flat` 6/6, `chat-ready-send` 4/4, `chat-opening-history` cached opening). Installed Windows app live run and physical Android were not tested.
+- Sped up desktop chat loading and switching: raised .NET Framework `ServicePointManager.DefaultConnectionLimit` from 2 to 64 (and disabled `Expect100Continue`) in `desktop/DesktopWindow.cs` so chat switches no longer queue behind background polls; stopped embedded desktop `WorkspaceApp` in `src/App.tsx` from duplicating `DesktopApp`'s `/sessions` polling; reduced `INITIAL_HISTORY_WINDOW` to 100 and `MAX_DISPLAY_MESSAGES` to 300 in `src/chat-window.ts` without inflating initial open from prior expanded views; preserved `start`/`stop` cursors in `src/chat-history-cache.ts`; fixed `readyChatTarget` when attaching a newly created embedded chat and added `selected?.sessionId` to scroll restoration dependencies. Verified with `npm.cmd run build`, `scripts/build-desktop.ps1`, `npm.cmd run check:docs`, 18 unit tests (`chat-window`, `translation-keys`, `board-resilience`, `project-board`), Edge Playwright suites (`desktop-local-chat` 7/7, `chat-list-flat` 6/6, `chat-ready-send` 4/4, `chat-opening-history` cached opening), and release packaging for Android (`versionCode 173`), Windows desktop, and PC host. Installed Windows app live run and physical Android were not tested.
 
 ## [0.29.17](https://github.com/Evgenie-Myasnikov/pocket-code/compare/v0.29.16...v0.29.17) (2026-12-04)
 
