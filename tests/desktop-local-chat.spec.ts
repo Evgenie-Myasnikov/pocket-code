@@ -85,6 +85,7 @@ test('desktop startup with cached history never shows Connecting to the PC and r
   await expect(row).toBeVisible();
   await row.click();
 
+  await expect(page.getByText('The responsive layout is ready.', {exact: true})).toBeVisible({timeout: 1500});
   await expect(page.getByText(/Connecting to the PC|Подключаемся к ПК|Подключение к ПК/)).toHaveCount(0);
   await expect(page.locator('.desktop-host-recovery')).toContainText('Starting the local server');
 
@@ -235,4 +236,150 @@ test('long chat slides its display window without overflowing DOM or hitting a 5
   await page.getByRole('button', {name: /Jump to latest messages/}).click();
   await expect(page.locator('[data-message-id="m-649"]')).toHaveCount(1);
   await expect(page.getByText('Newer messages below · scroll down')).toHaveCount(0);
+});
+
+test('reopening a large image-heavy chat opens instantly at the latest message without showing Loading history', async ({page}) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('pocket-code-language-v1', 'en');
+    const pad = 'A'.repeat(3_200_000);
+    const payload = [
+      ...Array.from({length: 20}, (_, i) => ({
+        id: `intro-${i}`,
+        role: 'assistant',
+        blocks: [{type: 'text', text: `Synthetic opening paragraph ${i}\n\n` + 'Details. '.repeat(24)}]
+      })),
+      {
+        id: 'heavy-img-1',
+        role: 'assistant',
+        blocks: [{type: 'image', source: {type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB' + pad}}]
+      },
+      {
+        id: 'heavy-img-2',
+        role: 'assistant',
+        blocks: [
+          {type: 'image', source: {type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB' + pad}},
+          {type: 'text', text: 'Latest image-heavy reply'}
+        ]
+      }
+    ];
+    (window as any).testHistoryPage = (url: URL) => {
+      if (url.pathname.includes('/alpha/')) return {messages: payload, previous: 40, next: null};
+      return {messages: [{id: 'doc-1', role: 'assistant', blocks: [{type: 'text', text: 'Other chat reply'}]}], previous: null, next: null};
+    };
+  });
+  await desktop(page, localOnly);
+
+  // Open the >6 MB chat once and switch away immediately (without waiting for 800ms debounce).
+  await page.getByRole('button', {name: /claude · Interface review/}).click();
+  await expect(page.getByText('Latest image-heavy reply', {exact: true})).toBeVisible();
+  await page.getByRole('button', {name: /claude · Documentation/}).click();
+  await expect(page.getByText('Other chat reply', {exact: true})).toBeVisible();
+
+  // Hold the network history refresh while reopening the heavy chat.
+  await page.evaluate(() => {
+    const bridge = (window as any).chrome.webview;
+    const original = bridge.postMessage.bind(bridge);
+    const held: any[] = [];
+    bridge.postMessage = (message: any) => {
+      if (message.endpoint?.includes('/alpha/messages')) { held.push(message); return; }
+      original(message);
+    };
+    (window as any).releaseHeavy = () => held.splice(0).forEach(original);
+  });
+
+  await page.getByRole('button', {name: /claude · Interface review/}).click();
+  await expect(page.getByText('Latest image-heavy reply', {exact: true})).toBeVisible({timeout: 1500});
+  await expect(page.getByText(/Loading history/)).toHaveCount(0);
+  await expect.poll(() => page.locator('.conversation').evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight), {timeout: 1500}).toBeLessThan(5);
+  await page.evaluate(() => (window as any).releaseHeavy());
+});
+
+test('cached chats across Claude and Codex open offline and switch online without redundant /sessions polls', async ({page}) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('pocket-code-language-v1', 'en');
+    (window as any).testChatRowsBy = {
+      claude: [{sessionId: 'claude-cache-1', summary: 'claude · Interface review', cwd: 'C:\\Demo\\Atlas', lastModified: 2000}],
+      codex: [{sessionId: 'codex-cache-1', summary: 'codex · Build script', cwd: 'C:\\Demo\\Atlas', lastModified: 3000}],
+      copilot: [],
+      gemini: []
+    };
+    (window as any).testHistoryPage = (url: URL) => {
+      if (url.pathname.includes('/codex-cache-1/')) return {messages: [{id: 'cx-1', role: 'assistant', blocks: [{type: 'text', text: 'Codex cached reply ready.'}]}], previous: null, next: null};
+      return {messages: [{id: 'cl-1', role: 'assistant', blocks: [{type: 'text', text: 'Claude cached reply ready.'}]}], previous: null, next: null};
+    };
+  });
+  await desktop(page, localOnly);
+
+  // Open both chats once so both are saved to the local cache.
+  await page.locator('.desktop-sessions button[data-chat-id="codex-cache-1"]').click();
+  await expect(page.getByText('Codex cached reply ready.', {exact: true})).toBeVisible();
+  await page.locator('.desktop-sessions button[data-chat-id="claude-cache-1"]').click();
+  await expect(page.getByText('Claude cached reply ready.', {exact: true})).toBeVisible();
+
+  // Wait for debounced localStorage/IndexedDB flush, then verify online cross-provider switch triggers zero extra /sessions polls.
+  await page.waitForTimeout(500);
+  const sessionsBeforeSwitch = await page.evaluate(() => (window as any).desktopCalls.filter((c: any) => c.action === 'read' && typeof c.endpoint === 'string' && c.endpoint.startsWith('/sessions?')).length);
+  await page.locator('.desktop-sessions button[data-chat-id="codex-cache-1"]').click();
+  await expect(page.getByText('Codex cached reply ready.', {exact: true})).toBeVisible();
+  await page.locator('.desktop-sessions button[data-chat-id="claude-cache-1"]').click();
+  await expect(page.getByText('Claude cached reply ready.', {exact: true})).toBeVisible();
+  const sessionsAfterSwitch = await page.evaluate(() => (window as any).desktopCalls.filter((c: any) => c.action === 'read' && typeof c.endpoint === 'string' && c.endpoint.startsWith('/sessions?')).length);
+  expect(sessionsAfterSwitch).toBe(sessionsBeforeSwitch);
+
+  // Now reload completely offline (host stopped) and verify both cached chats open and switch with zero network reads.
+  await page.addInitScript(() => {
+    const wv = (window as any).chrome.webview;
+    const origPost = wv.postMessage.bind(wv);
+    const origAdd = wv.addEventListener.bind(wv);
+    const listeners: ((ev: any) => void)[] = [];
+    (window as any).__offlineReads = [] as string[];
+    wv.addEventListener = (t: string, fn: any) => { listeners.push(fn); return origAdd(t, fn); };
+    wv.postMessage = (msg: any) => {
+      if (msg.action === 'state') {
+        queueMicrotask(() => listeners.forEach(fn => fn({data: {id: msg.id, value: {online: false, busy: false, status: 'Disconnected', statusCode: 'disconnected', startup: false, autoReconnect: false, internet: false, addresses: [], jira: false, phoneAccess: false, activePhoneAccess: false}}})));
+        return;
+      }
+      if (msg.action === 'read') {
+        (window as any).__offlineReads.push(String(msg.endpoint || ''));
+        queueMicrotask(() => listeners.forEach(fn => fn({data: {id: msg.id, error: 'The PC host is not answering.', code: 'host_unreachable'}})));
+        return;
+      }
+      return origPost(msg);
+    };
+  });
+  await page.reload();
+  await page.locator('.desktop-sessions button[data-chat-id="codex-cache-1"]').click();
+  await expect(page.getByText('Codex cached reply ready.', {exact: true})).toBeVisible({timeout: 1500});
+  await expect(page.locator('.desktop-host-recovery.desktop-host-recovery-compact')).toBeVisible();
+  await page.locator('.desktop-sessions button[data-chat-id="claude-cache-1"]').click();
+  await expect(page.getByText('Claude cached reply ready.', {exact: true})).toBeVisible({timeout: 1500});
+  await expect(page.getByText(/Loading history/)).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).__offlineReads)).toEqual([]);
+});
+
+test('quick sidebar search filters chats and closes cleanly on Escape', async ({page}) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('pocket-code-language-v1', 'en');
+    (window as any).testChatRowsBy = {
+      claude: [
+        {sessionId: 'c-1', summary: 'claude · Interface review', cwd: 'C:\\Demo\\Atlas', lastModified: 3000},
+        {sessionId: 'c-2', summary: 'Beta UI layout', cwd: 'C:\\Demo\\Atlas', lastModified: 2000}
+      ],
+      codex: [{sessionId: 'x-1', summary: 'Gamma shader pass', cwd: 'C:\\Demo\\Atlas', lastModified: 4000}],
+      copilot: [],
+      gemini: []
+    };
+  });
+  await desktop(page, localOnly);
+  const rows = page.locator('.desktop-rail-content .desktop-sessions > button[data-chat-id]');
+  await expect(rows).toHaveCount(3);
+  await page.getByRole('button', {name: 'Search chats', exact: true}).click();
+  const filter = page.getByRole('searchbox', {name: 'Filter chats', exact: true});
+  await expect(filter).toBeFocused();
+  await filter.fill('shader');
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toHaveAttribute('data-chat-id', 'x-1');
+  await filter.press('Escape');
+  await expect(filter).toHaveCount(0);
+  await expect(rows).toHaveCount(3);
 });

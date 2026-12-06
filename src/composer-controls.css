@@ -97,8 +97,8 @@
 @media(prefers-reduced-motion:reduce),(forced-colors:active){.prompt-composer[data-pulsing=true]::before,.prompt-composer[data-pulsing=true] .stop-button::after,.prompt-composer .composer-border-wave{animation:none;display:none}}
 
 /* assistant-ui Composer surface: compact paper, quiet tools, an ink send control. */
-:root[data-theme] .prompt-composer.assistant-composer{padding:10px 12px 6px;border-radius:24px;border:1px solid color-mix(in srgb,var(--text) 10%,transparent);background:var(--panel);box-shadow:none;gap:6px}
-:root[data-theme] .prompt-composer.assistant-composer:focus-within{background:var(--panel);border-color:color-mix(in srgb,var(--text) 18%,transparent);box-shadow:none}
+:root[data-theme] .prompt-composer.assistant-composer{padding:10px 12px 6px;border-radius:20px;border:1px solid color-mix(in srgb,var(--text) 12%,transparent);background:var(--panel);box-shadow:0 2px 12px var(--shadow-faint);gap:6px}
+:root[data-theme] .prompt-composer.assistant-composer:focus-within{background:var(--panel);border-color:color-mix(in srgb,var(--accent) 45%,var(--line));box-shadow:0 6px 20px var(--shadow-faint)}
 :root[data-theme] .prompt-composer.assistant-composer textarea{min-height:44px;padding:8px 8px 4px;line-height:1.5;scrollbar-gutter:auto}
 .assistant-composer .composer-tools{grid-template-columns:36px minmax(0,1fr) auto;gap:4px}
 :root[data-theme] .assistant-composer .composer-tools :is(.icon-button,.send-button){width:36px;min-width:36px;height:36px;min-height:36px}

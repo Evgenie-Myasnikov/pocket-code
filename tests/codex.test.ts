@@ -557,3 +557,32 @@ test('paginated Codex messagePage reuses cached pages while updatedAt is unchang
   assert.equal(c.messages[0].blocks[0].text, 'Updated version');
   assert.equal(itemListCalls, 2);
 });
+
+test('legacy Codex messagePage and messageCount reuse cached results while updatedAt is unchanged', async t => {
+  const { service, rpc } = await setup(t);
+  rpc.thread.historyMode = 'legacy';
+  rpc.thread.updatedAt = 1500;
+  rpc.thread.turns = [{ id: 't1', items: [{ id: 'u1', type: 'userMessage', content: [{ type: 'text', text: 'Synthetic prompt' }] }, { id: 'a1', type: 'agentMessage', text: 'First reply' }] }];
+  let fullReads = 0;
+  rpc.handler = (method, params) => {
+    if (method === 'thread/read' && params.includeTurns) fullReads++;
+  };
+
+  const first = await service.messagePage('session-1', { window: 100 });
+  assert.equal(first.messages.length, 2);
+  assert.equal(fullReads, 1);
+
+  const second = await service.messagePage('session-1', { window: 100 });
+  assert.equal(second.messages.length, 2);
+  assert.equal(fullReads, 1, 'cached legacy page must not re-read turns');
+
+  const count = await service.messageCount('session-1');
+  assert.equal(count, 2);
+  assert.equal(fullReads, 1, 'messageCount must reuse cached count from tail messagePage');
+
+  rpc.thread.updatedAt = 2500;
+  rpc.thread.turns.push({ id: 't2', items: [{ id: 'a2', type: 'agentMessage', text: 'Second reply' }] });
+  const refreshed = await service.messagePage('session-1', { window: 100 });
+  assert.equal(refreshed.messages.length, 3);
+  assert.equal(fullReads, 2);
+});

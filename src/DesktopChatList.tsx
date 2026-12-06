@@ -1,5 +1,5 @@
 import {Fragment,useEffect,useRef,useState,type KeyboardEvent,type MouseEvent,type ReactNode} from 'react';
-import {Check,ChevronDown,ChevronRight,Folder,FolderPlus,LayoutDashboard,MoreHorizontal,Pencil,Pin,Trash2,X} from 'lucide-react';
+import {Check,ChevronDown,ChevronRight,Folder,FolderPlus,LayoutDashboard,MoreHorizontal,Pencil,Pin,Search,Trash2,X} from 'lucide-react';
 import {CardActionMenu} from './CardActionMenu';
 import {ChatListActions} from './ChatListActions';
 import type {ChatActionTarget} from './ChatActions';
@@ -97,20 +97,35 @@ const providerNames:Record<Provider,string>={claude:'Claude',codex:'Codex',copil
 type Props={
   /** Chats of every provider, newest first; each carries its provider. */
   sessions:Session[];jobs:Map<string,JobView>;focusId?:string;actionId?:string;connection:Connection;provider:Provider;
-  loading:boolean;online:boolean;onOpen(s:Session):void;onMenu(target:ChatActionTarget):void;onCloseMenu():void;onDeleted(ids:string[],provider:Provider):void;
+  loading:boolean;online:boolean;onOpen(s:Session):void;onHydrate?(s:Session):void;onPrefetch?(s:Session):void;onMenu(target:ChatActionTarget):void;onCloseMenu():void;onDeleted(ids:string[],provider:Provider):void;
   /** A block shown above the chats (scheduled tasks). */
   beforeChats?:ReactNode;
 };
 /** One flat list of chats. Only the first page is rendered; "Show more" adds the next one, so a long history costs nothing until asked for. */
-export function DesktopChatList({sessions:allSessions,jobs,focusId,actionId,loading,online,onOpen,onMenu,onCloseMenu,onDeleted,connection,provider,beforeChats}:Props){
+export function DesktopChatList({sessions:allSessions,jobs,focusId,actionId,loading,online,onOpen,onHydrate,onPrefetch,onMenu,onCloseMenu,onDeleted,connection,provider,beforeChats}:Props){
   const ru=useLanguage()==='ru',l=(en:string,rs:string)=>ru?rs:en;
   const tree=useRef<HTMLDivElement>(null),anchor=useRef<string|undefined>(undefined);
-  const single=useRef<string|undefined>(undefined);
+  const single=useRef<string|undefined>(undefined),prefetchTimer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
+  const searchInput=useRef<HTMLInputElement>(null);
+  const [searchOpen,setSearchOpen]=useState(false),[query,setQuery]=useState('');
   const [marked,setMarked]=useState(new Set<string>()),[queue,setQueue]=useState<(Target&Scope)[]>([]);
   const [menu,setMenu]=useState<{x:number;y:number}>();
   const [limit,setLimit]=useState(CHAT_PAGE);
   const [pinned,setPinned]=useState(()=>readIds(PINNED)),archived=NO_ARCHIVE,showArchived=false;
   const [folders,setFolders]=useState<ChatFolder[]>(readFolders),[renaming,setRenaming]=useState<string>(),[folderMenu,setFolderMenu]=useState<{id:string;x:number;y:number}>(),[dropTarget,setDropTarget]=useState<string>();
+  useEffect(()=>()=>clearTimeout(prefetchTimer.current),[]);
+  useEffect(()=>{
+    const onKey=(event:globalThis.KeyboardEvent)=>{
+      if((event.ctrlKey||event.metaKey)&&!event.altKey&&!event.shiftKey&&event.code==='KeyK'){
+        if(document.querySelector('[aria-modal="true"]'))return;
+        event.preventDefault();
+        setSearchOpen(true);
+        requestAnimationFrame(()=>searchInput.current?.focus());
+      }
+    };
+    document.addEventListener('keydown',onKey);
+    return()=>document.removeEventListener('keydown',onKey);
+  },[]);
   const changeFolders=(change:(old:ChatFolder[])=>ChatFolder[])=>setFolders(old=>{const next=change(old);writeFolders(next);return next;});
   /** Moves a chat out of every folder and, unless folder is null, into that one. */
   const moveChat=(id:string,folder:string|null)=>changeFolders(old=>old.map(f=>({...f,chats:f.id===folder?[...f.chats.filter(c=>c!==id),id]:f.chats.filter(c=>c!==id)})));
@@ -138,15 +153,17 @@ export function DesktopChatList({sessions:allSessions,jobs,focusId,actionId,load
   const flip=(key:string,set:(update:(old:Set<string>)=>Set<string>)=>void,id:string)=>set(old=>{const next=new Set(old);if(next.has(id))next.delete(id);else next.add(id);writeIds(key,next);return next;});
   const archivedCount=allSessions.filter(s=>archived.has(s.sessionId)).length;
   const folderOf=new Map<string,string>();if(!showArchived)for(const f of folders)for(const c of f.chats)folderOf.set(c,f.id);
+  const laneOf=(s:Session):Provider=>s.provider==='codex'||s.provider==='copilot'||s.provider==='gemini'||s.provider==='claude'?s.provider:provider;
+  const needle=query.trim().toLowerCase();
+  const filteredSessions=needle?allSessions.filter(s=>`${s.customTitle||''} ${s.summary||''} ${s.cwd||''} ${providerNames[laneOf(s)]}`.toLowerCase().includes(needle)):allSessions;
   // Archived chats leave the list; pinned ones lead it. The incoming order (running, then newest) is kept inside each part.
-  const ordered=showArchived&&archivedCount?allSessions.filter(s=>archived.has(s.sessionId)):[...allSessions.filter(s=>!archived.has(s.sessionId)&&pinned.has(s.sessionId)),...allSessions.filter(s=>!archived.has(s.sessionId)&&!pinned.has(s.sessionId))];
-  // Chats in a folder are listed under it; "Show more" pages the chats outside folders.
-  const sessions=ordered.filter(s=>!folderOf.has(s.sessionId));
+  const ordered=showArchived&&archivedCount?filteredSessions.filter(s=>archived.has(s.sessionId)):[...filteredSessions.filter(s=>!archived.has(s.sessionId)&&pinned.has(s.sessionId)),...filteredSessions.filter(s=>!archived.has(s.sessionId)&&!pinned.has(s.sessionId))];
+  // Chats in a folder are listed under it; "Show more" pages the chats outside folders. When filtering, matches show flat.
+  const sessions=needle?ordered:ordered.filter(s=>!folderOf.has(s.sessionId));
   const inFolder=(id:string)=>ordered.filter(s=>folderOf.get(s.sessionId)===id);
   // The open chat is always rendered, even when it is older than the first page.
   const focusIndex=focusId?sessions.findIndex(s=>s.sessionId===focusId):-1;
   const shown=sessions.slice(0,Math.max(limit,focusIndex+1)),hidden=sessions.length-shown.length;
-  const laneOf=(s:Session):Provider=>s.provider==='codex'||s.provider==='copilot'||s.provider==='gemini'||s.provider==='claude'?s.provider:provider;
   const rows=()=>Array.from(tree.current?.querySelectorAll<HTMLButtonElement>('.desktop-sessions > button[data-chat-id]')||[]);
   useEffect(()=>{
     if(!marked.size)return;
@@ -169,9 +186,15 @@ export function DesktopChatList({sessions:allSessions,jobs,focusId,actionId,load
     setMarked(old=>new Set(keep?[...old,...part]:part));
   }
   function click(event:MouseEvent,s:Session){
+    clearTimeout(prefetchTimer.current);
     if(event.shiftKey){range(s.sessionId,event.ctrlKey||event.metaKey);return;}
     if(event.ctrlKey||event.metaKey){toggle(s.sessionId);return;}
     clear();anchor.current=s.sessionId;single.current=s.sessionId;onOpen(s);
+  }
+  function hoverRow(s:Session){
+    onHydrate?.(s);
+    clearTimeout(prefetchTimer.current);
+    if(onPrefetch)prefetchTimer.current=setTimeout(()=>onPrefetch(s),120);
   }
   /** A selection may mix providers and accounts; each group is confirmed and deleted on its own. */
   function selectTarget(ids:string[]){
@@ -207,8 +230,9 @@ export function DesktopChatList({sessions:allSessions,jobs,focusId,actionId,load
       <span className="bulk-toolbar"><button className="icon-button" aria-label={l('Delete selected chats','Удалить выбранные чаты')} disabled={!online} onClick={()=>selectTarget([...marked])}><Trash2 size={16}/></button><button className="icon-button" aria-label={l('Clear selection','Снять выделение')} onClick={clear}><X size={16}/></button></span>
     </div>}
     {!showArchived&&beforeChats}
-    {!showArchived&&<div className="desktop-list-heading"><span className="desktop-list-heading-title">{l('Chats','Чаты')}</span><button type="button" className="icon-button desktop-list-heading-action desktop-new-folder" aria-label={l('New folder','Новая папка')} title={l('New folder','Новая папка')} onClick={()=>createFolder()}><FolderPlus size={16} aria-hidden="true"/></button></div>}
-    <div ref={tree} className="desktop-session-groups desktop-chat-list">{loading&&!ordered.length?<p role="status">{l('Loading chats…','Загружаем чаты…')}</p>:
+    {!showArchived&&<div className="desktop-list-heading"><span className="desktop-list-heading-title">{l('Chats','Чаты')}</span><span className="desktop-list-heading-actions"><button type="button" className="icon-button desktop-list-heading-action desktop-search-toggle" aria-label={l('Search chats','Найти чат')} title={l('Search chats (Ctrl+K)','Найти чат (Ctrl+K)')} aria-pressed={searchOpen} onClick={()=>{if(searchOpen){setSearchOpen(false);setQuery('');}else{setSearchOpen(true);requestAnimationFrame(()=>searchInput.current?.focus());}}}><Search size={15} aria-hidden="true"/></button><button type="button" className="icon-button desktop-list-heading-action desktop-new-folder" aria-label={l('New folder','Новая папка')} title={l('New folder','Новая папка')} onClick={()=>createFolder()}><FolderPlus size={16} aria-hidden="true"/></button></span></div>}
+    {searchOpen&&!showArchived&&<div className="desktop-chat-search"><Search size={14} aria-hidden="true"/><input ref={searchInput} type="search" value={query} placeholder={l('Filter chats…','Фильтр чатов…')} aria-label={l('Filter chats','Фильтр чатов')} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Escape'){e.preventDefault();setQuery('');setSearchOpen(false);}}}/>{query&&<button type="button" className="icon-button" aria-label={l('Clear filter','Очистить фильтр')} onClick={()=>{setQuery('');searchInput.current?.focus();}}><X size={13} aria-hidden="true"/></button>}</div>}
+    <div ref={tree} className="desktop-session-groups desktop-chat-list">{loading&&!allSessions.length?<p role="status">{l('Loading chats…','Загружаем чаты…')}</p>:
       <div className="desktop-sessions" onDragOver={e=>{if(e.dataTransfer.types.includes(CHAT_DRAG)||e.dataTransfer.types.includes(FOLDER_DRAG))e.preventDefault();}}
         onDrop={e=>{const folder=e.dataTransfer.getData(FOLDER_DRAG);if(folder){e.preventDefault();setDraggingFolder(undefined);placeFolder(folder,e.clientY);return;}const id=e.dataTransfer.getData(CHAT_DRAG);setDropTarget(undefined);if(id&&!(e.target as HTMLElement).closest('.desktop-chat-folder')){e.preventDefault();moveChat(id,null);}}}>{(()=>{
         let row=0;
@@ -218,6 +242,7 @@ export function DesktopChatList({sessions:allSessions,jobs,focusId,actionId,load
           const title=s.customTitle||chatTitle(s.summary,l('Untitled chat','Без названия')),isMarked=marked.has(s.sessionId);
           return <Fragment key={s.sessionId}><button style={{gridRow:index}} data-chat-id={s.sessionId} data-provider={lane} data-running={running||undefined} data-marked={isMarked||undefined} data-nested={nested||undefined}
             draggable={!showArchived} onDragStart={e=>{e.dataTransfer.setData(CHAT_DRAG,s.sessionId);e.dataTransfer.effectAllowed='move';}}
+            onPointerEnter={()=>hoverRow(s)} onPointerLeave={()=>clearTimeout(prefetchTimer.current)} onFocus={()=>onHydrate?.(s)}
             aria-description={running?l('Working','Работает'):undefined} onContextMenu={e=>{e.preventDefault();openMenu({session:s,x:e.clientX,y:e.clientY,running});}} onKeyDown={e=>key(e,s,running)}
             title={[s.customTitle||s.summary,providerNames[lane],s.board?(s.board.kind==='discussion'?l('Board discussion: ','Обсуждение доски: '):s.board.kind==='task'?l('Board task: ','Задача доски: '):l('Board: ','Доска: '))+s.board.title:'',s.cwd||'',fullTime(s.lastModified)].filter(Boolean).join(' · ')}
             aria-pressed={marked.size?isMarked:focusId===s.sessionId} onClick={e=>click(e,s)}>
@@ -244,7 +269,7 @@ export function DesktopChatList({sessions:allSessions,jobs,focusId,actionId,load
           return <Fragment key={f.id}>{header}{!f.collapsed&&chats.map(s=>chatRow(s,true))}</Fragment>;
         };
         // Each folder stands before the chat at its place; a place past the shown chats puts it after the last one.
-        const placed=showArchived?[]:folders.map((f,i)=>({f,i,at:f.at??0})).sort((a,b)=>a.at-b.at||a.i-b.i);
+        const placed=showArchived||needle?[]:folders.map((f,i)=>({f,i,at:f.at??0})).sort((a,b)=>a.at-b.at||a.i-b.i);
         const out:ReactNode[]=[];let next=0;
         for(let k=0;k<=shown.length;k++){
           while(next<placed.length&&(placed[next].at<=k||k===shown.length))out.push(folderRow(placed[next++].f));
@@ -253,7 +278,8 @@ export function DesktopChatList({sessions:allSessions,jobs,focusId,actionId,load
         return <>{out}</>;
       })()}</div>}
       {hidden>0&&<button type="button" className="rail-action desktop-more-chats" onClick={()=>setLimit(shown.length+CHAT_PAGE)}><ChevronDown size={16} aria-hidden="true"/><span>{l('Show more chats','Показать ещё чаты')} · {hidden}</span></button>}
-      {!loading&&!ordered.length&&!online&&<p className="muted">{l('Chats will load when the local server is available.','Чаты загрузятся, когда локальный сервер будет доступен.')}</p>}
+      {needle&&!ordered.length&&<p className="muted desktop-chat-search-empty">{l('No matching chats','Ничего не найдено')}</p>}
+      {!loading&&!allSessions.length&&!online&&<p className="muted">{l('Chats will load when the local server is available.','Чаты загрузятся, когда локальный сервер будет доступен.')}</p>}
     </div>
     {folderMenu&&<CardActionMenu point={folderMenu} label={l('Folder actions','Действия папки')} onClose={()=>setFolderMenu(undefined)} items={[
       {label:l('Rename','Переименовать'),Icon:Pencil,onSelect:()=>{setRenaming(folderMenu.id);setFolderMenu(undefined);}},

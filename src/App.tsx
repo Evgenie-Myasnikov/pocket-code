@@ -16,7 +16,8 @@ import {boardImageMime,boardImageFile,takeBoardImageDrag,takeQueuedBoardImages,t
 import {prepareBoardConversation,attachBoardConversation,currentBoardConversation,boardChatLane,boardProvider} from './board-conversation';
 import {boardConversationHost} from './board-conversation-host';
 import {captureTextAnchor,restoreTextAnchor} from './chat-text-anchor';
-import {chatHistoryRequest,readHistoryView,writeHistoryView,recentTranscript,rememberTranscript,transcriptScope,legacyTranscriptScope} from './chat-history-cache';
+import {chatHistoryRequest,messagesByteSize,readHistoryView,writeHistoryView,recentTranscript,rememberTranscript,transcriptScope,legacyTranscriptScope} from './chat-history-cache';
+import {cacheChatTail,syncCacheScope} from './chat-cache-store';
 import {EMPTY_HISTORY_WINDOW,HISTORY_PAGE_SIZE,INITIAL_HISTORY_WINDOW,MAX_DISPLAY_MESSAGES,appendNewerPage,prependOlderPage,resetHistoryWindow,type HistoryWindowState,type PagePayload} from './chat-window';
 import './compact-ui.css';
 import {ProviderPicker} from './ProviderPicker';
@@ -27,6 +28,7 @@ import {SelectionToolbar} from './SelectionToolbar';
 import type {FileChange} from './turn-changes';
 import {FolderChip} from './FolderChip';
 import {HeaderModelMenu} from './HeaderModelMenu';
+import {ProviderMark} from './ProviderMark';
 import {MobileNavigation} from './MobileNavigation';
 import {watchWindowTheme} from './window-theme';
 import {ChatRunStatus,RunStatusDot,relativeTime,fullTime,dayGroup,dayGroupLabel,runStatusLabel,type RunStatus} from './run-status';
@@ -76,7 +78,7 @@ import {shareMessages,shareSnapshot} from './chat-snapshot';
 import {startVisiblePoll} from './visible-poll';
 import {ConnectionStatus} from './ConnectionStatus';
 import {getReachability,hostDown,hostGate,retryNow,setPrimaryHost,useReachability} from './reachability';
-import {chatCacheScope,readChatCache,writeChatCache,clearChatCache,forgetChatTranscripts,type RemovedTranscripts} from './chat-cache';
+import {chatCacheScope,readChatCache,writeChatCache,removeChatCacheEntry,clearChatCache,forgetChatTranscripts,type RemovedTranscripts} from './chat-cache';
 import {useChatErasures} from './use-chat-erasures';
 
 
@@ -157,14 +159,21 @@ export function App({embedded}:{embedded?:EmbeddedChat}={}) {
 function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:EmbeddedChat}) {
   const language=useLanguage();
   const appearanceSettings = useAppearance(!embedded);
-  const [provider, setProvider] = useState<WorkspaceProvider>(()=>embedded?.provider||selectedWorkspace());
-  // A chat reopened in the PC window starts from what its host already answered: connection, cache scope, health and providers.
+  const [localProvider, setLocalProvider] = useState<WorkspaceProvider>(()=>embedded?.provider||selectedWorkspace());
+  const provider:WorkspaceProvider=embedded?.provider??localProvider;
+  const setProvider=useCallback((next:WorkspaceProvider|((previous:WorkspaceProvider)=>WorkspaceProvider))=>{
+    const value=typeof next==='function'?next(provider):next;
+    if(embedded?.onProvider)embedded.onProvider(value);
+    else setLocalProvider(value);
+  },[embedded?.onProvider,provider]);
+  // A desktop chat starts synchronously with its local cache scope and fallback host metadata, so cached chats open immediately even before the local provider runtime finishes booting.
+  const hostOnline=embedded?embedded.hostOnline!==false:true;
   const warm=embedded&&desktopHealth.has(embedded.connection)&&desktopScope.has(embedded.connection)?embedded.connection:null;
   const [providers, setProviders] = useState<ProviderInfo[]>(()=>embedded&&knownProviders.get(embedded.connection.url)||defaultProviders());
   const providerInfo = providers.find(item => item.id === provider);
   const engineName = provider==='gemini'?'Gemini':provider==='copilot'?'Copilot':provider === 'codex' ? 'Codex' : 'Claude';
 
-  const [cacheScope,setCacheScope]=useState(()=>warm?desktopScope.get(warm)!:'');
+  const [cacheScope,setCacheScope]=useState(()=>warm?desktopScope.get(warm)!:embedded?syncCacheScope(embedded.connection):'');
   const connectEpoch=useRef(0);
   const useStateForWorkspace = <T,>(initial:T | ((provider:WorkspaceProvider)=>T)) => useWorkspaceState(provider, initial, cacheScope);
   const useRefForWorkspace = <T,>(initial:T) => useWorkspaceRef(provider, initial, cacheScope);
@@ -177,14 +186,14 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
   const [showScrollActions, setShowScrollActions] = useStateForWorkspace(false);
   const [fromStart, setFromStart] = useStateForWorkspace(false);
   const lastScrollTop = useRefForWorkspace(0);
-  const [connection, setConnection] = useState<Connection | null>(warm),[saved, setSaved] = useState<Connection | null>(null);
+  const [connection, setConnection] = useState<Connection | null>(() => warm ?? (embedded ? embedded.connection : null)),[saved, setSaved] = useState<Connection | null>(null);
   const [connecting,setConnecting]=useState(false),[connectionError,setConnectionError]=useState(''),[connectionProblem,setConnectionProblem]=useState<ConnectionProblem|undefined>();
-  const [connected,setConnected]=useState(Boolean(warm)),[paired,setPaired]=useState(false),[restoring,setRestoring]=useState(!embedded),[lastContact,setLastContact]=useState(0),[revokedFrom,setRevokedFrom]=useState(readRevoked);
+  const [connected,setConnected]=useState(Boolean(warm)&&hostOnline),[paired,setPaired]=useState(false),[restoring,setRestoring]=useState(!embedded),[lastContact,setLastContact]=useState(0),[revokedFrom,setRevokedFrom]=useState(readRevoked);
   const disconnecting=useRef(false),pcName=useRef('');
   useChatErasures(!embedded?connection:null);
   const [workspaceConnection,setWorkspaceConnection]=useState<Connection|null>(null),[workspaceScanner,setWorkspaceScanner]=useState(false);
-  const projectSpaces=useProjectWorkspaces(embedded?connection:workspaceConnection);
-  const personalBoards=useProjectWorkspaces(connection);const [localBoards,setLocalBoards]=useState(true);
+  const projectSpaces=useProjectWorkspaces(embedded&&hostOnline?connection:workspaceConnection);
+  const personalBoards=useProjectWorkspaces(hostOnline?connection:null);const [localBoards,setLocalBoards]=useState(true);
   const [offline,setOffline]=useState(false);
   useEffect(()=>{const stale=()=>setOffline(true),fresh=()=>{setOffline(false);setLastContact(Date.now());};window.addEventListener('pocket-offline-read',stale);window.addEventListener('pocket-online-read',fresh);return()=>{window.removeEventListener('pocket-offline-read',stale);window.removeEventListener('pocket-online-read',fresh);};},[]);
   // One reachability model for every screen: requests report into it and one probe with backoff runs while the PC is away.
@@ -201,7 +210,7 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
   const [boardLaunch,setBoardLaunch]=useState<BoardChat|null>(null);
   const [taskPanel,setTaskPanel]=useState(false);
   const [workspaceAccesses,setWorkspaceAccesses]=useState<WorkspaceAccess[]>([]);
-  const [health, setHealth] = useState<Health | null>(embedded?desktopHealth.get(embedded.connection)??null:{name:'Offline',roots:[],version:packageVersion,protocol:1}),[sessions, setSessions] = useStateForWorkspace<Session[]>([]),[jobs, setJobs] = useStateForWorkspace<JobView[]>([]);
+  const [health, setHealth] = useState<Health | null>(embedded?(desktopHealth.get(embedded.connection)??{name:'This PC',roots:embedded.cwd?[embedded.cwd]:[],version:packageVersion,protocol:1}):{name:'Offline',roots:[],version:packageVersion,protocol:1}),[sessions, setSessions] = useStateForWorkspace<Session[]>([]),[jobs, setJobs] = useStateForWorkspace<JobView[]>([]);
   const [selected, setSelected] = useStateForWorkspace<Session | null>(null),[history, setHistory] = useStateForWorkspace<ChatMessage[]>([]),[job, setJob] = useStateForWorkspace<JobView | null>(null);
   const [projects, setProjects] = useState<string[] | null>(null);
   const projectRoots = (projects || health?.roots || []);
@@ -253,19 +262,20 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
   // Each file has its own card; navigation and sending wait while any of them is still uploading.
   const uploading=attachments.some(item=>item.status==='uploading');
   const composerPreferences=useComposerPreferences();
-  const claudeCatalog=useClaudeModels(demo?null:connection,provider,cwd);
+  const liveConnection=hostOnline?connection:null;
+  const claudeCatalog=useClaudeModels(demo?null:liveConnection,provider,cwd);
   // A custom provider runs this Claude agent with its own URL, key and model catalog.
-  const selectedAccount=useCustomAccount(),customAccount=embedded?.pointChat?.account??(embedded?.taskDrawer?(embedded.session?.account||''):selectedAccount),account=provider==='claude'&&!demo?customAccount:'',customModels=useCustomModels(demo?null:connection,account);
+  const selectedAccount=useCustomAccount(),customAccount=embedded?.pointChat?.account??(embedded?.taskDrawer?(embedded.session?.account||''):selectedAccount),account=provider==='claude'&&!demo?customAccount:'',customModels=useCustomModels(demo?null:liveConnection,account);
   // A chat through an API connection or a local model does not use the Claude sign-in: only the PC has to answer.
-  const canRun = !unreachable && !!connection && (!embedded||connected) && (!!account || providerInfo?.available === true && providerInfo.authenticated !== false) && !connection?.workspaceId;
+  const canRun = !unreachable && !!connection && (!embedded||connected&&hostOnline) && (!!account || providerInfo?.available === true && providerInfo.authenticated !== false) && !connection?.workspaceId;
   const claudeDefaultModel=claudeCatalog.models.find(item=>item.isDefault)?.id||'sonnet';
   const claudeEffort=useCodexEffort(provider==='claude'?claudeCatalog.models:undefined,model,'claude');
-  const localActivity=useActivity(demo||embedded?.activity?null:connection);
+  const localActivity=useActivity(demo||embedded?.activity?null:liveConnection);
   const activity=embedded?.activity||localActivity;
   const [activityTarget,setActivityTarget]=useState<{item:ActivityItem;connection:Connection}|null>(null);
   const [notificationTarget,setNotificationTarget]=useState<(WatchedChat & {account?:string})|null>(null);
-  useRunNotifications(demo||connection?.workspaceId?null:connection,locale().startsWith('ru')?'ru':'en',false,!!embedded?.taskDrawer);
-  useChatNotifications(connection,demo?null:tab==='chats'?(mobileChat&&(selected||job)?{provider,sessionId:job?.sessionId||selected?.sessionId,jobId:job?.id,cwd,title:selected?.customTitle||selected?.summary||engineName}:null):undefined,locale().startsWith('ru')?'ru':'en',chat=>{
+  useRunNotifications(demo||liveConnection?.workspaceId?null:liveConnection,locale().startsWith('ru')?'ru':'en',false,!!embedded?.taskDrawer);
+  useChatNotifications(liveConnection,demo?null:tab==='chats'?(mobileChat&&(selected||job)?{provider,sessionId:job?.sessionId||selected?.sessionId,jobId:job?.id,cwd,title:selected?.customTitle||selected?.summary||engineName}:null):undefined,locale().startsWith('ru')?'ru':'en',chat=>{
     if(chat.provider!=='claude'&&chat.provider!=='codex'&&chat.provider!=='copilot'&&chat.provider!=='gemini')return;
     setNotificationTarget(chat);setProvider(chat.provider);
   },!!embedded?.taskDrawer,openTasks);
@@ -330,7 +340,12 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
   function applyWindow(next:HistoryWindowState){historyChunks.current=next;setHistory(old=>shareMessages(old,next.messages));setHasOlder(next.hasOlder);setHasNewer(next.hasNewer);}
   function clearWindow(){historyChunks.current=EMPTY_HISTORY_WINDOW;setHistory([]);setHasOlder(null);setHasNewer(null);}
   const pendingPosition=useRefForWorkspace<(ChatPosition & {focusFrom?: HTMLButtonElement})|null>(null);
+  const bottomStick=useRefForWorkspace<(()=>void)|null>(null);
+  const stickingToBottom=useRefForWorkspace(false);
+  useEffect(()=>()=>{bottomStick.current?.();},[]);
   const paging=useRefForWorkspace<symbol|null>(null);
+  const refreshingHistory=useRefForWorkspace(false);
+  const needsOnlineSync=useRefForWorkspace(false);
   const historyExpanded=useRefForWorkspace(false);
   const scrollAnchor=useRefForWorkspace<{height:number;top:number;epoch:number;prepend:boolean;messageId?:string;offset?:number}|null>(null);
   useEffect(()=>{if(!embedded?.taskDrawer)saveSelectedWorkspace(provider);},[provider,embedded?.taskDrawer]);
@@ -370,7 +385,7 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
   const canQueue = unreachable && !demo && !!connection && !selected?.readOnly && (running&&!!job || takeover && !!(job?.sessionId||selected?.sessionId));
   // The PC answers, but this chat is still being confirmed (its first answers after opening): a message can already be sent.
   // It waits beside the composer and leaves by itself; a provider that needs sign-in or a PC that is away is not "warming".
-  const warming = !canRun && !unreachable && !demo && !connectionError && !connection?.workspaceId && (embedded ? !connection||!connected||!providerInfo : !!connection&&(connecting||!providerInfo));
+  const warming = !canRun && !unreachable && !demo && !connectionError && !connection?.workspaceId && (embedded ? !connection||!connected||!hostOnline||!providerInfo : !!connection&&(connecting||!providerInfo));
   useEffect(()=>{if(!running)setStopping(false);},[running,job?.id]);
   /** Put a message back into a chat's draft, after anything already typed there. */
   function mergeDraft(key:string,text:string,files:Attachment[],stored=false){
@@ -479,7 +494,7 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
   useEffect(()=>{acknowledgeActivity.current();},[activity.items,job?.revision,loading,loadingOlder,history,provider,tab,mobileChat,activityTarget,reviewOpen,agentPanel,outputsOpen,error,historyError]);
   useEffect(()=>{const visible=()=>{if(document.visibilityState!=='hidden')requestAnimationFrame(()=>acknowledgeActivity.current());};document.addEventListener('visibilitychange',visible);return()=>document.removeEventListener('visibilitychange',visible);},[]);
   const parentChatId = job?.sessionId || selected?.sessionId;
-  const taskRun=useTaskRun(demo?null:connection,provider,cwd,job?.id,parentChatId,boardChat?.taskRun||embedded?.boardChat?.taskRun);
+  const taskRun=useTaskRun(demo?null:liveConnection,provider,cwd,job?.id,parentChatId,boardChat?.taskRun||embedded?.boardChat?.taskRun);
   useEffect(()=>setTaskPanel(false),[taskRun?.id]);
   const atTail = hasNewer === null;
   const outputMessages=useMemo(()=>!atTail?history:uniqueMessages([...history,...(job?.errorCode!=='codex_thread_busy'?job?.messages||[]:[])]),[atTail,history,job?.messages,job?.errorCode]);
@@ -511,7 +526,7 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
   const availableReview=reviewAvailability?.key===reviewContext?reviewAvailability:null;
   useEffect(()=>{
     setReviewAvailability(null);
-    if(!connection||!reviewCwd||demo||selected?.readOnly||networkError||tab!=='chats'||readingMode)return;
+    if(!connection||!hostOnline||!reviewCwd||demo||selected?.readOnly||networkError||tab!=='chats'||readingMode)return;
     let cancelled=false,timer:ReturnType<typeof setTimeout>|undefined;
     const poll=async()=>{
       if(document.visibilityState!=='hidden'&&gate()&&document.querySelector('.workspace')?.getClientRects().length)try{
@@ -521,7 +536,7 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
       if(!cancelled)timer=setTimeout(poll,15000);
     };
     void poll();return()=>{cancelled=true;clearTimeout(timer);};
-  },[connection,reviewCwd,provider,parentChatId,tab,mobileChat,readingMode,networkError,demo,selected?.readOnly,job?.status]);
+  },[connection,hostOnline,reviewCwd,provider,parentChatId,tab,mobileChat,readingMode,networkError,demo,selected?.readOnly,job?.status]);
   const agentMap=useMemo(()=>{
   const agentMap = new Map<string,SubagentView>();
   for(const message of [...history,...(job?.messages || [])]) for(const block of message.blocks) if(block.agent) agentMap.set(block.agent.id,block.agent);
@@ -544,14 +559,14 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
   const appendDraft=(text:string)=>setDraft(current=>!current.trim()?text:current.includes(text.trim())?current:current.replace(/\s+$/,'')+'\n\n'+text);
   useEffect(()=>{
     setAgentPanel(null);setAgentList([]);setOutputsOpen(false);
-    if(!connection||demo||tab!=='chats'||!parentChatId||parentChatId.startsWith('pending-'))return;
+    if(!connection||!hostOnline||demo||tab!=='chats'||!parentChatId||parentChatId.startsWith('pending-'))return;
     let cancelled=false;
     async function pollAgents(){
       try{const data=await request<{agents:SubagentView[]}>(connection!,`/sessions/${encodeURIComponent(parentChatId!)}/subagents?provider=${provider}`);if(!cancelled)setAgentList(old=>shareSnapshot(old,Array.isArray(data.agents)?data.agents.filter(agent=>agent&&typeof agent.id==='string'&&typeof agent.name==='string'):[]));}
       catch{/* Main chat remains usable if an older bridge or provider cannot expose child histories. */}
     }
     const stop=startVisiblePoll(pollAgents,6000,true,document,hostGate(connection.url));return()=>{cancelled=true;stop();};
-  },[connection,provider,parentChatId,tab,demo]);
+  },[connection,hostOnline,provider,parentChatId,tab,demo]);
   const historyScope=transcriptScope(cacheScope,connection,selected?selected.account:job?.account??account);
   function clearDeniedHistory(failure:unknown,sessionId:string,pendingJob=false){
     const status=(failure as {status?:number}).status;
@@ -665,15 +680,17 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
   const wasHostOnline=useRef(embedded?.hostOnline);
   useEffect(()=>{
     const becameOnline=Boolean(embedded?.hostOnline&&!wasHostOnline.current);
+    const wentOffline=Boolean(embedded&&embedded.hostOnline===false&&wasHostOnline.current!==false);
     wasHostOnline.current=embedded?.hostOnline;
-    if(!embedded||connected||connecting)return;
-    if(embedded.hostOnline===false)return;
+    if(!embedded)return;
+    if(embedded.hostOnline===false){if(wentOffline&&connected)setConnected(false);return;}
+    if(connected||connecting)return;
     if(becameOnline){void connect(embedded.connection);return;}
     if(!connectionError&&!offline)return;
     const timer=setTimeout(()=>void connect(embedded.connection),3000);
     return()=>clearTimeout(timer);
   },[Boolean(embedded),embedded?.hostOnline,connected,connecting,connectionError,offline]);
-  useEffect(()=>{if(embedded){void connect(embedded.connection);return;}loadConnection().then(c=>{if(!c){setRestoring(false);return;}setSaved(c);if(c.workspaceOnly){setRestoring(false);setTab('settings');setSettingsPage('connection');}else{setPaired(true);void connect(c,true);}}).catch(()=>{setRestoring(false);setConnectionError(t('Не удалось восстановить подключение. Отсканируйте QR-код ПК снова.'));});},[]);
+  useEffect(()=>{if(embedded){if(embedded.hostOnline!==false)void connect(embedded.connection);return;}loadConnection().then(c=>{if(!c){setRestoring(false);return;}setSaved(c);if(c.workspaceOnly){setRestoring(false);setTab('settings');setSettingsPage('connection');}else{setPaired(true);void connect(c,true);}}).catch(()=>{setRestoring(false);setConnectionError(t('Не удалось восстановить подключение. Отсканируйте QR-код ПК снова.'));});},[]);
   async function switchWorkspace(access:WorkspaceAccess){
     setWorkspaceConnection(access);setLocalBoards(false);setWorkspaceScanner(false);setError('');
     await saveConnection(connection?{...connection,workspaceAccess:access,workspaceAccesses}:{...access,workspaceOnly:true,workspaceAccesses});
@@ -691,7 +708,7 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
   useEffect(()=>{if(!boardChat?.conversation||!job)return;try{// The host learns the board's current chat as soon as its session exists, so other devices resume this one.
       if(attachBoardConversation(boardChat.conversation,provider,job.sessionId,job.id)&&boardChat.context&&connection&&job.sessionId&&!job.sessionId.startsWith('pending-'))void boardConversationHost(connection).write(boardChat.root,boardChat.boardId,{provider:boardProvider(provider),sessionId:job.sessionId},boardChatLane(provider,account));}catch{setError(t('Не удалось сохранить привязку чата доски.'));}},[boardChat?.conversation?.key,boardChat?.conversation?.generation,provider,job?.id,job?.sessionId]);
   useEffect(()=>{if(embedded&&(!embedded.session||embedded.pointChat&&embedded.session.sessionId==='pending-'+job?.id)&&job?.sessionId&&(!boardChat?.conversation||currentBoardConversation(boardChat.conversation)))embedded.onCreated?.({sessionId:job.sessionId,cwd:job.cwd,summary:job.messages.find(m=>m.role==='user')?.blocks.find(b=>b.type==='text')?.text||embedded.session?.summary||'New',lastModified:job.startedAt,...(job.account?{account:job.account}:{})},job);},[job?.sessionId]);
-  const embeddedTarget=embedded?.session?.sessionId||'new:'+embedded?.cwd;
+  const embeddedTarget=embedded?`${embedded.provider}:${embedded.session?.account||''}:${embedded.session?.sessionId||'new:'+embedded.cwd}`:'';
   // A pause, edit or failed retry can change the plan while its placeholder ID stays the same.
   useEffect(()=>{
     const plan=embedded?.session;
@@ -711,12 +728,38 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
     }
     embeddedDraftReady.current=true;setReadyChatTarget(embeddedTarget);
   },[health,connection,embeddedTarget,busy,uploading]);
+  // A cached chat opened while the local provider runtime was still starting syncs silently once providers come online.
+  useEffect(()=>{
+    if(!embedded||!hostOnline||!connected||!selected||selected.sessionId.startsWith('pending-')||!needsOnlineSync.current||busy||demo)return;
+    needsOnlineSync.current=false;
+    const epoch=navigation.current,hasWarm=historyChunks.current.messages.length>0;
+    refreshingHistory.current=true;
+    if(!hasWarm)setLoading(true);
+    void loadHistory(selected,job,epoch,false,fromStart,hasWarm).catch(e=>{if(epoch===navigation.current&&connectivityError(e))setHistoryError((e as Error).message);}).finally(()=>{if(epoch===navigation.current){refreshingHistory.current=false;setLoading(false);}});
+  },[Boolean(embedded),hostOnline,connected,selected?.sessionId,provider,busy,demo]);
+  // Attach a running job discovered right after an instant-opened chat renders (or started from another device).
+  useEffect(()=>{
+    if(!connection||!hostOnline||demo||!selected||job?.status==='running'||busy||sending.current)return;
+    const targetId=embedded?.jobId||jobs.find(item=>item.sessionId===selected.sessionId&&item.status==='running')?.id;
+    if(!targetId||job?.id===targetId)return;
+    let cancelled=false;
+    const epoch=navigation.current;
+    void api<JobView>(`/jobs/${targetId}`).then(full=>{
+      if(cancelled||epoch!==navigation.current||!full||full.status!=='running')return;
+      if((full.provider||'claude')!==provider||provider==='claude'&&(full.account||'')!==(selected.account||''))return;
+      const liveIds=new Set(full.messages.map(message=>message.id));
+      const filtered=historyChunks.current.messages.filter(message=>!liveIds.has(message.id));
+      applyWindow(resetHistoryWindow({messages:filtered,previous:historyChunks.current.hasOlder,next:null}));
+      setJob(full);setTakeover(true);
+    }).catch(()=>{});
+    return()=>{cancelled=true;};
+  },[connection,hostOnline,demo,selected?.sessionId,selected?.account,embedded?.jobId,jobs,job?.id,job?.status,provider,busy]);
   // The desktop keeps this chat mounted when the board opens the same task chat again: a later follow-up still reaches the draft.
   const lastBoardChat=useRef(embedded?.boardChat);
   useEffect(()=>{const next=embedded?.boardChat;if(!next||next===lastBoardChat.current)return;lastBoardChat.current=next;if(embeddedOpened.current&&next.followUp)appendDraft(next.prompt);},[embedded?.boardChat]);
   useEffect(() => {
     setProvidersLoaded(false);
-    if (!connection || demo) return;
+    if (!connection || !hostOnline || demo) return;
     let cancelled = false,recheck:ReturnType<typeof setTimeout>|undefined;
     async function refreshProviders() {
       try {
@@ -735,9 +778,9 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
     }
     const stop=startVisiblePoll(refreshProviders,30000,true,document,hostGate(connection.url));window.addEventListener('pocket-code-providers',refreshProviders);
     return () => {cancelled=true;clearTimeout(recheck);stop();window.removeEventListener('pocket-code-providers',refreshProviders);};
-  },[connection,demo]);
+  },[connection,hostOnline,demo]);
   useEffect(() => {
-    if (!connection || !health || demo) return;
+    if (!connection || !health || !hostOnline || demo) return;
     let cancelled = false;
     async function refreshProjects() {
       try {
@@ -751,7 +794,7 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
     }
     const stop=startVisiblePoll(refreshProjects,15000,true,document,hostGate(connection.url));
     return () => { cancelled = true;stop(); };
-  }, [connection, health, demo]);
+  }, [connection, health, hostOnline, demo]);
   useEffect(()=>{if(provider!=='claude' && model && providerInfo?.models?.length && !providerInfo.models.some(item=>item.id===model))setModel('');},[provider,providerInfo?.models,model]);
   useEffect(()=>{
     if(!cacheScope||demo)return;
@@ -759,21 +802,26 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
     if(Array.isArray(cached)){setSessions(cached);setSessionsLoaded(true);}
   },[cacheScope,provider,demo]);
   useLayoutEffect(()=>{
-    if(historyScope&&!demo&&parentChatId&&!loading&&!fromStart&&hasNewer===null&&!historyError&&!error)
+    if(historyScope&&!demo&&parentChatId&&!loading&&!fromStart&&hasNewer===null&&!historyError&&!error&&(hostOnline||outputMessages.length>0))
       rememberTranscript(historyScope,provider,parentChatId,outputMessages,historyWindow.current,hasOlder,job?.id);
-  },[historyScope,provider,demo,parentChatId,outputMessages,loading,fromStart,hasNewer,historyError,error,hasOlder,job?.id]);
+  },[historyScope,provider,demo,parentChatId,outputMessages,loading,fromStart,hasNewer,historyError,error,hasOlder,job?.id,hostOnline]);
   useEffect(()=>{
-    if(!historyScope||demo||!selected||loading||fromStart||hasNewer!==null||historyError||error)return;
-    const timer=setTimeout(()=>writeChatCache(historyScope,provider,'chat:'+selected.sessionId,outputMessages.slice(-200)),400);
+    if(!historyScope||demo||!selected||loading||fromStart||hasNewer!==null||historyError||error||(!hostOnline&&!outputMessages.length))return;
+    const slice=outputMessages.slice(-INITIAL_HISTORY_WINDOW);
+    const timer=setTimeout(()=>{
+      if(messagesByteSize(slice)<=1_400_000)writeChatCache(historyScope,provider,'chat:'+selected.sessionId,slice);
+      else removeChatCacheEntry(historyScope,provider,'chat:'+selected.sessionId);
+    },400);
     return()=>clearTimeout(timer);
-  },[historyScope,provider,demo,selected?.sessionId,outputMessages,loading,fromStart,hasNewer,historyError,error]);
+  },[historyScope,provider,demo,selected?.sessionId,outputMessages,loading,fromStart,hasNewer,historyError,error,hostOnline]);
   useEffect(()=>{
-    if(!historyScope||demo||!selected||loading||hasNewer!==null||historyError||error)return;
+    if(!historyScope||demo||!selected||loading||hasNewer!==null||historyError||error||(!hostOnline&&!history.length))return;
+    if(!fromStart&&historyWindow.current===INITIAL_HISTORY_WINDOW&&!job?.messages?.length)return;
     const timer=setTimeout(()=>void writeHistoryView(historyScope,provider,selected.sessionId,{messages:history,window:historyWindow.current,fromStart,hasMore:hasOlder}),800);
     return()=>clearTimeout(timer);
-  },[historyScope,provider,demo,selected?.sessionId,history,loading,fromStart,hasOlder,hasNewer,historyError,error]);
+  },[historyScope,provider,demo,selected?.sessionId,history,loading,fromStart,hasOlder,hasNewer,historyError,error,job?.messages?.length,hostOnline]);
   useEffect(() => {
-    if (!connection || demo) return;
+    if (!connection || !hostOnline || demo) return;
     let cancelled = false;
     let cachedSessions:Session[]|null=null;
     async function refresh() {
@@ -800,7 +848,7 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
       } catch (e) {if (!cancelled) setNetworkError(connectivityError(e)?'':(e as Error).message);}
     }
     const stop=startVisiblePoll(refresh,5000,true,document,hostGate(connection.url));return () => {cancelled = true;stop();};
-  }, [connection, demo, provider, Boolean(providerInfo),cacheScope,libraryRevision]);
+  }, [connection, hostOnline, demo, provider, Boolean(providerInfo),cacheScope,libraryRevision]);
   useEffect(() => {
     if (!connection || !job || demo || job.status !== 'running') return;
     let cancelled = false,revision = -1,transcript = -1;
@@ -837,27 +885,27 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
     // replies written from the PC or another device still appear. Messages are merged by ID, without duplicates.
     // A finished turn with no answer (a slash command) has nothing to hand over either.
     const settled = job?.status === 'stopped' || job?.status === 'error' || job?.status === 'done' && !job.messages.some(message => message.role === 'assistant'), target = settled && job?.sessionId || selected?.sessionId;
-    if (!connection || !target || target.startsWith('pending-') || job && job.errorCode !== 'codex_thread_busy' && !settled || demo || loading || loadingOlder || loadingNewer || busy || tab !== 'chats') return;
+    if (!connection || !hostOnline || !target || target.startsWith('pending-') || job && job.errorCode !== 'codex_thread_busy' && !settled || demo || loading || loadingOlder || loadingNewer || busy || tab !== 'chats') return;
     let cancelled = false;
     const epoch = navigation.current;
     async function sync() {
       // A bounded tail response can omit pages already loaded for reading. Keep
       // that snapshot until the reader returns to the latest end.
-      if(hasNewer!==null||historyExpanded.current&&(fromStart||!nearBottom.current))return;
+      if(refreshingHistory.current||hasNewer!==null||historyExpanded.current&&(fromStart||!nearBottom.current))return;
       try {
         const window=historyWindow.current;
         const data = await chatHistoryRequest(connection!, `/sessions/${encodeURIComponent(target!)}/messages?provider=${provider}&window=${window}${fromStart ? '&from=start' : ''}`,historyScope);
         if(data.stale)return;
-        if (!cancelled && epoch === navigation.current && !sending.current && !paging.current && window===historyWindow.current && hasNewer===null && !(historyExpanded.current&&(fromStart||!nearBottom.current))) {applyWindow(resetHistoryWindow(data,fromStart?0:null));setHistoryError('');}
+        if (!cancelled && epoch === navigation.current && !sending.current && !paging.current && !refreshingHistory.current && window===historyWindow.current && hasNewer===null && !(historyExpanded.current&&(fromStart||!nearBottom.current))) {applyWindow(resetHistoryWindow(data,fromStart?0:null));setHistoryError('');}
       } catch (e) {if (!cancelled&&epoch===navigation.current){clearDeniedHistory(e,target!);setHistoryError((e as Error).message);}}
     }
     const stop=startVisiblePoll(sync,3000,false,document,hostGate(connection.url));
     return () => {cancelled = true;stop();};
-  }, [connection, historyScope, selected?.sessionId, job?.id, job?.errorCode, job?.status, job?.sessionId, demo, loading, loadingOlder, loadingNewer, busy, tab, fromStart, hasNewer, provider]);
+  }, [connection, hostOnline, historyScope, selected?.sessionId, job?.id, job?.errorCode, job?.status, job?.sessionId, demo, loading, loadingOlder, loadingNewer, busy, tab, fromStart, hasNewer, provider]);
   useEffect(() => {
     // Keep the live answer until the host has flushed it to session history.
     // Only then can normal desktop history polling take over without duplicates.
-    if (!connection || demo || job?.status !== 'done' || !job.sessionId || busy || loading || loadingOlder || loadingNewer || fromStart || hasNewer !== null || tab !== 'chats') return;
+    if (!connection || !hostOnline || demo || job?.status !== 'done' || !job.sessionId || busy || loading || loadingOlder || loadingNewer || fromStart || hasNewer !== null || tab !== 'chats') return;
     const completed = job, lastAnswer = [...completed.messages].reverse().find(message => message.role === 'assistant');
     if (!lastAnswer) return;
     const epoch = navigation.current;
@@ -886,20 +934,29 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
     const position=pendingPosition.current,el=scroll.current;
     if(!position||!el||loading&&!history.length&&!job?.messages.length&&!job?.partial||tab!=='chats')return;
     pendingPosition.current=null;
+    bottomStick.current?.();
     const message=position.messageId?[...el.querySelectorAll<HTMLElement>('[data-message-id]')].find(node=>node.dataset.messageId===position.messageId):null;
     const textTop=message&&position.textAnchor?restoreTextAnchor(el,message,position.textAnchor):undefined;
     el.scrollTop=position.bottom?el.scrollHeight:textTop!==undefined?textTop:message&&position.offset!==undefined?el.scrollTop+message.getBoundingClientRect().top-el.getBoundingClientRect().top-position.offset:position.top;
     lastScrollTop.current=el.scrollTop;nearBottom.current=position.bottom;setShowScrollActions(!position.bottom||fromStart);
     if(position.focusFrom&&(document.activeElement===position.focusFrom||document.activeElement===document.body))focusLatestMessage(el);
     if(!position.bottom)return;
-    // Images and markdown blocks can expand after the initial layout commit.
-    const stick=()=>{if(nearBottom.current){el.scrollTop=el.scrollHeight;lastScrollTop.current=el.scrollTop;}};
+    // Images and markdown blocks can expand after the initial layout commit; survive intermediate state commits until the user scrolls.
+    const stick=()=>{if(!stickingToBottom.current)return;el.scrollTop=el.scrollHeight;lastScrollTop.current=el.scrollTop;nearBottom.current=true;setShowScrollActions(false);};
     const observer=new ResizeObserver(stick),content=el.querySelector('.conversation-inner');
+    let active=true;
+    stickingToBottom.current=true;
+    const cancel=()=>{
+      if(!active)return;
+      active=false;stickingToBottom.current=false;
+      if(bottomStick.current===cancel)bottomStick.current=null;
+      observer.disconnect();clearTimeout(timer);
+      for(const event of ['wheel','touchstart','keydown','pointerdown'])el.removeEventListener(event,cancel);
+    };
+    const timer=setTimeout(cancel,1500);
+    bottomStick.current=cancel;
     if(content)observer.observe(content);
-    const cancel=()=>{observer.disconnect();clearTimeout(timer);for(const event of ['wheel','touchstart','keydown','pointerdown'])el.removeEventListener(event,cancel);};
-    const timer=setTimeout(cancel,1000);
     for(const event of ['wheel','touchstart','keydown','pointerdown'])el.addEventListener(event,cancel,{passive:true});
-    return cancel;
   },[loading,history,job,provider,tab,selected?.sessionId]);
   useChatReturn(selected?positionKey(historyScope,provider,selected.sessionId):'',tab==='chats'&&(embedded?embedded.visible!==false:mobileChat),running,!loading&&!busy&&!paging.current,()=>{void jumpHistory(false);});
   function rememberPosition(){const el=scroll.current;if(!el||loading||!selected||error||historyError||!el.getClientRects().length)return;const top=el.getBoundingClientRect().top,message=[...el.querySelectorAll<HTMLElement>('[data-message-id]')].find(node=>node.getBoundingClientRect().bottom>top);savePosition(positionKey(historyScope,provider,selected.sessionId),{top:el.scrollTop,window:historyWindow.current,fromStart,bottom:nearBottom.current,messageId:message?.dataset.messageId,textAnchor:message?captureTextAnchor(el,message):undefined,offset:message?message.getBoundingClientRect().top-top:undefined});}
@@ -938,7 +995,7 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
   }
   async function extendHistory(direction:'older'|'newer'='older') {
     const cursor=direction==='older'?hasOlder:hasNewer;
-    if(!connection||!selected||demo||loading||busy||paging.current||cursor===null)return;
+    if(!connection||!hostOnline||!selected||demo||loading||busy||paging.current||cursor===null)return;
     const epoch=navigation.current,requestId=Symbol('history-page');
     paging.current=requestId;if(direction==='older')setLoadingOlder(true);else setLoadingNewer(true);
     try {
@@ -972,13 +1029,25 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
   async function loadHistory(s: Session, active: JobView | null, epoch: number, _older = false, beginning = fromStart, warm=false) {
     if(active?.errorCode==='codex_thread_busy')active=null;
     const scope=transcriptScope(cacheScope,connection,s.account??account);
-    const data = await chatHistoryRequest(connection!,`/sessions/${encodeURIComponent(s.sessionId)}/messages?provider=${provider}&window=${historyWindow.current}${beginning ? '&from=start' : ''}${active ? `&end=${active.baseMessageCount}` : ''}`,scope,cached=>{if(warm||epoch!==navigation.current||historyExpanded.current&&(fromStart||!nearBottom.current))return;applyWindow(resetHistoryWindow(cached,beginning?0:null));});
+    const data = await chatHistoryRequest(connection!,`/sessions/${encodeURIComponent(s.sessionId)}/messages?provider=${provider}&window=${historyWindow.current}${beginning ? '&from=start' : ''}${active ? `&end=${active.baseMessageCount}` : ''}`,scope,cached=>{
+      if(warm||epoch!==navigation.current||historyExpanded.current&&(fromStart||!nearBottom.current))return;
+      if(!beginning&&nearBottom.current&&cached.messages.length)pendingPosition.current={top:0,window:historyWindow.current,fromStart:false,bottom:true};
+      applyWindow(resetHistoryWindow(cached,beginning?0:null));
+      if(cached.messages.length)setLoading(false);
+    });
     if (epoch !== navigation.current || warm&&data.stale || historyExpanded.current&&(fromStart||!nearBottom.current)) return;
-    if(warm&&!nearBottom.current)captureScrollAnchor(false);
-    applyWindow(resetHistoryWindow(data,beginning?0:null));setHistoryError('');
+    const next=resetHistoryWindow(data,beginning?0:null);
+    const changed=shareMessages(historyChunks.current.messages,next.messages)!==historyChunks.current.messages;
+    if(!beginning&&nearBottom.current&&(!warm||changed))pendingPosition.current={top:0,window:historyWindow.current,fromStart:false,bottom:true};
+    else if(warm&&!nearBottom.current&&changed)captureScrollAnchor(false);
+    applyWindow(next);setHistoryError('');
+    if(scope&&!demo&&!beginning&&!active&&!data.stale&&next.messages.length){
+      cacheChatTail(scope,provider,s.sessionId,next.messages,historyWindow.current,next.hasOlder);
+    }
   }
   async function jumpHistory(beginning: boolean, focusFrom?: HTMLButtonElement) {
     if (loading || busy) return;
+    bottomStick.current?.();
     pendingPosition.current=null;historyExpanded.current=false;
     const epoch = ++navigation.current;
     paging.current=null;setLoadingOlder(false);setLoadingNewer(false);scrollAnchor.current=null;
@@ -1020,9 +1089,9 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
   // The header offers Rules and Changelog only for a folder that has them.
   const docsRoot=embedded?.onDocuments&&connection&&!demo?(selected?.cwd||cwd):'';
   const [folderDocs,setFolderDocs]=useState<{root:string;kinds:('rules'|'changelog')[]}>({root:'',kinds:[]});
-  useEffect(()=>{if(!docsRoot||!connection)return;let live=true;
+  useEffect(()=>{if(!docsRoot||!connection||!hostOnline)return;let live=true;
     request<{documents:{kind:'rules'|'changelog';builtIn?:boolean}[]}>(connection,'/project-docs?'+new URLSearchParams({cwd:docsRoot})).then(index=>{if(!live)return;const kinds=(['rules','changelog'] as const).filter(kind=>index?.documents?.some(item=>item.kind===kind&&!item.builtIn));setFolderDocs({root:docsRoot,kinds});}).catch(()=>{if(live)setFolderDocs({root:docsRoot,kinds:[]});});
-    return()=>{live=false;};},[docsRoot,connection?.url,connection?.token]);
+    return()=>{live=false;};},[docsRoot,connection?.url,connection?.token,hostOnline]);
   const headerDocs=docsRoot&&folderDocs.root===docsRoot?folderDocs.kinds.map(kind=>({kind,open:()=>embedded!.onDocuments!(kind,docsRoot)})):[];
   const chatBoard=boardChat?boardLinkOf(boardChat):selected?(linkedBoards[selected.sessionId]||selected.board):undefined;
   async function openChatBoard(link:BoardLink){
@@ -1036,9 +1105,14 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
   useEffect(()=>{if(!boardChat||boardChat.context||boardChat.taskRun||!job?.sessionId||!connection)return;const target=boardChat;setBoardChat(null);void (async()=>{try{const b=await request<any>(connection,'/boards/'+target.boardId);await request(connection,'/boards/'+b.id,{revision:b.revision,versions:b.versions,notes:b.notes.map((n:any)=>n.id===target.note.id?{...n,chat:{provider,sessionId:job.sessionId}}:n)});}catch(e){setError((e as Error).message);}})();},[job?.sessionId,boardChat,connection]);
   async function openSession(s: Session, activeJob?: Pick<JobView,'id'|'sessionId'>,context?:BoardChat) {
     if (busy || uploading) return;
+    bottomStick.current?.();
+    if(historyScope&&!demo&&selected&&selected.sessionId!==s.sessionId&&!loading&&!fromStart&&hasNewer===null&&!historyError&&!error&&outputMessages.length){
+      rememberTranscript(historyScope,provider,selected.sessionId,outputMessages,historyWindow.current,hasOlder,job?.id);
+    }
     setReviewOpen(false);setReviewPaths(undefined);
     rememberPosition();rememberDraft();setBoardChat(context||null);setBoardMissing(false);releasePending(true);setReadingMode(false);paging.current=null;setLoadingOlder(false);setLoadingNewer(false);scrollAnchor.current=null;
     historyExpanded.current=false;
+    needsOnlineSync.current=false;
     // A chat continues with the provider it was started with: the PC's Claude sign-in or its custom provider.
     // Chats opened from a running task, a notification, a board or a new turn arrive without the account: look it up, and keep the current provider when it is unknown.
     if(provider==='claude'&&!demo){const owner=jobs.find(j=>activeJob&&j.id===activeJob.id||j.sessionId===s.sessionId),listed=sessions.find(x=>x.sessionId===s.sessionId),owned=s.account??(owner?.account||listed?.account||(owner||listed?'':customAccount));s={...s,account:owned};if(!embedded?.pointChat&&owned!==customAccount)setCustomAccount(owned);}
@@ -1047,19 +1121,33 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
     historyWindow.current = savedPosition?.window||INITIAL_HISTORY_WINDOW;setHistoryError('');setFromStart(savedPosition?.fromStart||false);setShowScrollActions(savedPosition?!savedPosition.bottom:false);lastScrollTop.current = savedPosition?.top||0;
     const scope=transcriptScope(cacheScope,connection,s.account??account);
     const warm=scope&&!demo?recentTranscript(scope,provider,s.sessionId):undefined;
-    const active=activeJob||jobs.find(j=>j.sessionId===s.sessionId&&j.status==='running')||(warm?.jobId?{id:warm.jobId}:undefined);
+    const active=hostOnline?(activeJob||jobs.find(j=>j.sessionId===s.sessionId&&j.status==='running')||(warm?.jobId?{id:warm.jobId}:undefined)):undefined;
     const legacy=legacyTranscriptScope(connection,provider,scope);
     const cached=warm?.messages??(scope&&!demo?(readChatCache<ChatMessage[]>(scope,provider,'chat:'+s.sessionId)??(legacy?readChatCache<ChatMessage[]>(legacy,provider,'chat:'+s.sessionId):null)):null);
     if(warm){historyWindow.current=INITIAL_HISTORY_WINDOW;historyExpanded.current=false;}
     const initialMessages=Array.isArray(cached)?cached.slice(-INITIAL_HISTORY_WINDOW):[];
     applyWindow(resetHistoryWindow({messages:initialMessages,previous:warm?.hasMore??null,next:null}));setJob(null);restoreDraft(activeJob?.sessionId||s.sessionId);setError('');setTakeover(false);nearBottom.current = savedPosition?.bottom??true;
-    if (demo) {applyWindow(resetHistoryWindow({messages:demoMessages,previous:null,next:null}));return;}
-    setLoading(true);
-    let full:JobView|null=null;
+    if (demo) {refreshingHistory.current=false;applyWindow(resetHistoryWindow({messages:demoMessages,previous:null,next:null}));return;}
+    const hasCached=initialMessages.length>0;
+    refreshingHistory.current=true;
+    setLoading(!hasCached||Boolean(active));
+    let full:JobView|null=null,hasView=false;
     try {
-      const view=scope&&!warm?await readHistoryView(scope,provider,s.sessionId,legacy):undefined;
+      const view=scope&&!warm?await readHistoryView(scope,provider,s.sessionId,legacy,INITIAL_HISTORY_WINDOW,savedPosition.fromStart):undefined;
       if(epoch!==navigation.current)return;
-      if(view&&view.fromStart===(savedPosition?.fromStart||false)&&Array.isArray(view.messages)){applyWindow(resetHistoryWindow({messages:view.messages.slice(-INITIAL_HISTORY_WINDOW),previous:view.hasMore,next:null}));}
+      if(view&&view.fromStart===(savedPosition?.fromStart||false)&&Array.isArray(view.messages)&&view.messages.length){
+        const slice=view.messages.slice(-INITIAL_HISTORY_WINDOW);
+        rememberTranscript(scope,provider,s.sessionId,slice,INITIAL_HISTORY_WINDOW,view.hasMore);
+        if(nearBottom.current)pendingPosition.current=savedPosition;
+        applyWindow(resetHistoryWindow({messages:slice,previous:view.hasMore,next:null}));
+        hasView=true;
+        if(!active)setLoading(false);
+      }
+      if(!hostOnline){
+        needsOnlineSync.current=!s.sessionId.startsWith('pending-');
+        setLoading(false);
+        return;
+      }
       if(active){try{full=await api<JobView>(`/jobs/${active.id}`);}catch(e){if(s.sessionId.startsWith('pending-')||(e as {status?:number}).status!==404)throw e;}}
       if (epoch !== navigation.current) return;
       if(full&&((full.provider||'claude')!==provider||provider==='claude'&&(full.account||'')!==(s.account||'')))throw Object.assign(new Error(t('Чат относится к другому рабочему пространству.')),{status:403});
@@ -1067,13 +1155,17 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
       // owns its message IDs, so remove only overlaps instead of blanking history.
       if(full){const liveIds=new Set(full.messages.map(message=>message.id));const filtered=historyChunks.current.messages.filter(message=>!liveIds.has(message.id));applyWindow(resetHistoryWindow({messages:filtered,previous:historyChunks.current.hasOlder,next:null}));}
       setJob(full);setTakeover(Boolean(full));
+      if(hasCached||hasView||Boolean(full?.messages?.length))setLoading(false);
       const resolved=full?.sessionId?{...s,sessionId:full.sessionId,cwd:full.cwd}:s;
       if(resolved.sessionId!==s.sessionId){setSelected(resolved);setPendingSend(old=>old?.opening&&old.key===s.sessionId?{...old,key:resolved.sessionId}:old);}
-      if (!resolved.sessionId.startsWith('pending-')) await loadHistory(resolved, full, epoch, false, savedPosition?.fromStart||false,Boolean(warm));
-    } catch (e) {if (epoch === navigation.current) {clearDeniedHistory(e,s.sessionId,Boolean(full));if(context?.conversation&&(e as {status?:number}).status===404)setBoardMissing(true);if(connectivityError(e))setHistoryError((e as Error).message);else setError((e as Error).message);}} finally {if (epoch === navigation.current) setLoading(false);}
+      if (!resolved.sessionId.startsWith('pending-')) await loadHistory(resolved, full, epoch, false, savedPosition?.fromStart||false,Boolean(warm||hasView||hasCached));
+    } catch (e) {if (epoch === navigation.current) {clearDeniedHistory(e,s.sessionId,Boolean(full));if(context?.conversation&&(e as {status?:number}).status===404)setBoardMissing(true);if(connectivityError(e))setHistoryError((e as Error).message);else setError((e as Error).message);}} finally {if (epoch === navigation.current) {refreshingHistory.current=false;setLoading(false);}}
   }
   function newChat(project = cwd,context?:BoardChat) {
     if (busy || uploading) return;
+    bottomStick.current?.();
+    refreshingHistory.current=false;
+    needsOnlineSync.current=false;
     rememberPosition();
     rememberDraft();setBoardChat(context||null);setBoardMissing(false);releasePending(true);setReadingMode(false);paging.current=null;setLoadingOlder(false);setLoadingNewer(false);scrollAnchor.current=null;navigation.current++;setSelected(null);clearWindow();setJob(null);restoreDraft(`new:${project}`);setError('');
     historyExpanded.current=false;historyWindow.current = HISTORY_PAGE_SIZE;setHistoryError('');setFromStart(false);setShowScrollActions(false);lastScrollTop.current = 0;
@@ -1346,7 +1438,7 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
   const connectView=(onboarding=false)=><Connect initial={saved?.workspaceOnly?null:saved} onConnect={c=>void connect(c)} busy={connecting} error={connectionError} problem={connectionProblem} status={pcStatus} onDisconnect={()=>void disconnect()} onCancel={cancelConnect} onUpdates={()=>{setSettingsPage('updates');setTab('settings');setMobileChat(true);}} revoked={revokedFrom} onboarding={onboarding} restoring={restoring} target={saved?.name} onDemo={onboarding?startDemo:undefined}/>;
   const visible = sessions.filter((s) => (provider!=='claude'||(s.account||'')===account) && `${s.customTitle || ""} ${s.summary} ${s.cwd}`.toLowerCase().includes(search.toLowerCase()));
   // In Settings the provider is a segmented control above the AI account rows (one control, no second Back).
-  const workspacePicker = (location:'sidebar'|'header'|'settings') => location==='settings'?<div className="workspace-picker workspace-picker-settings segmented" role="radiogroup" aria-label={t("Провайдер")}>{([['claude','Claude'],['codex','Codex'],['copilot','Copilot'],['gemini','Gemini']] as const).map(([id,name])=><button key={id} type="button" role="radio" aria-checked={provider===id} disabled={demo} onClick={()=>setProvider(id)}>{name}</button>)}</div>:<ProviderPicker value={provider} onChange={setProvider} disabled={demo||busy||uploading} connection={connection||undefined}/>;
+  const workspacePicker = (location:'sidebar'|'header'|'settings') => location==='settings'?<div className="workspace-picker workspace-picker-settings segmented" role="radiogroup" aria-label={t("Провайдер")}>{([['claude','Claude'],['codex','Codex'],['copilot','Copilot'],['gemini','Gemini']] as const).map(([id,name])=><button key={id} type="button" role="radio" aria-checked={provider===id} disabled={demo} onClick={()=>setProvider(id)}>{name}</button>)}</div>:<ProviderPicker value={provider} onChange={setProvider} disabled={demo||busy||uploading} connection={liveConnection||undefined}/>;
   const chatStatus=(['needs_input','error','running','done'] as const).find(status=>activity.items.some(item=>!item.taskChat&&item.status===status));
   const chatStatusLabel=chatStatus?t('Чаты')+': '+runStatusLabel(chatStatus):'';
   const chatStatusDot=chatStatus?<RunStatusDot status={chatStatus} className={'chat-tab-status chat-tab-status-'+chatStatus}/>:null;
@@ -1364,7 +1456,7 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
   const waiting=activity.items.filter(item=>!item.taskChat&&(item.status==='needs_input'||item.status==='error'));
   const sessionStatus=(sessionId:string):RunStatus|undefined=>{const active=jobs.find(j=>j.sessionId===sessionId&&j.status==='running');if(active)return active.approvals?.length?'needs_input':'running';return activity.items.find(item=>item.provider===provider&&item.sessionId===sessionId)?.status;};
   const providerAttention=(id:WorkspaceProvider)=>waiting.filter(item=>item.provider===id).length;
-  const providerChips=<ProviderPicker connection={connection||undefined} value={provider} onChange={setProvider} disabled={demo||busy||uploading} attention={providerAttention}/>;
+  const providerChips=embedded?null:<ProviderPicker connection={liveConnection||undefined} value={provider} onChange={setProvider} disabled={demo||busy||uploading} attention={providerAttention}/>;
   const grouped=visible.reduce<{group:'today'|'yesterday'|'earlier';items:Session[]}[]>((list,session)=>{const group=dayGroup(session.lastModified),last=list.at(-1);if(last?.group===group)last.items.push(session);else list.push({group,items:[session]});return list;},[]);
   const sessionRow=(s:Session)=>{const status=sessionStatus(s.sessionId);return <div className="chat-list-entry" key={s.sessionId}><button data-running={status==='running'||undefined} className={`session-row ${selected?.sessionId === s.sessionId ? 'selected' : ''}`} aria-current={selected?.sessionId===s.sessionId&&mobileChat?'true':undefined} disabled={busy || uploading} key={s.sessionId} onContextMenu={event=>{event.preventDefault();setChatAction({session:s,x:event.clientX,y:event.clientY,running:status==='running'||status==='needs_input'});}} onKeyDown={event=>{if(event.key==='ContextMenu'||event.shiftKey&&event.key==='F10'){event.preventDefault();const r=event.currentTarget.getBoundingClientRect();setChatAction({session:s,x:r.left,y:r.bottom,running:status==='running'||status==='needs_input'});}}} onClick={() => void openSession(s)}>{s.board?<LayoutDashboard size={16} aria-label={t('Чат доски: {0}',s.board.title)}/>:<MessageSquare size={16} />}<div><strong>{s.customTitle || s.summary || t("Без названия")}</strong><small>{s.board?s.board.title+' · ':''}{s.source === 'desktop' ? 'Desktop · ' : ''}{basename(s.cwd || '')}{s.archived ? t(" · Архив") : ''}<span aria-hidden="true">·</span>{status?<ChatRunStatus status={status}/>:<time dateTime={new Date(s.lastModified).toISOString()} title={fullTime(s.lastModified)}>{relativeTime(s.lastModified)}</time>}</small></div></button><ChatListActions session={s} connection={demo?null:connection} provider={provider} jobId={jobs.find(run=>run.sessionId===s.sessionId)?.id} running={status==='running'||status==='needs_input'} disabled={!connection||demo} open={chatAction?.session.sessionId===s.sessionId} onOpen={setChatAction} onClose={()=>setChatAction(null)}/></div>;};
   return <SidePreview.Provider value={docked?openPreview:null}><AssistantChatProvider connection={connection} messages={outputMessages} partial={job?.partial||''} running={running&&!runUnknown} disabled={demo||!!selected?.readOnly||!!selected?.scheduled||boardMissing} onSend={async text=>{await send({text,attachments:[],boardSelection:selectionForDraft});}} onBranch={requestBranch} branchDisabled={running||busy||loading||!canRun||!!selected?.readOnly||planned||boardMissing} onStop={stopRun} onDraft={appendDraft}><div className={`app ${boardPane?'has-board-stage':''} ${boardSheet?'board-chat-sheet-open':''} ${embedded?'embedded-chat':''} ${mobileChat||onboardingVisible ? 'show-chat' : ''} ${tabBar?'has-tabbar':''} ${tab==='chats'&&(mobileChat||embedded)?'chat-edge-to-edge':''} ${readingMode&&tab==='chats'?'reading-mode':''}`}>
@@ -1400,14 +1492,14 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
         <FileWithChanges key={activePreview.id} change={activePreview.change}><FilePreview docked connection={connection} root={activePreview.root} path={activePreview.path} scoped revision={previewRevision} onClose={()=>closePreview(activePreview.id)}/></FileWithChanges>
       </ChatSidePanel>}
       <ChatOverlay edge="top" enabled={chatSurface}>{chatSurface?<>
-        <ChatHeader model={docked&&connection&&!boardChat?.context?<HeaderModelMenu connection={connection} provider={provider} onProvider={embedded?.onProvider&&!selected&&!job&&!taskRun?embedded.onProvider:undefined} models={(account?customModels.models:provider==='claude'?claudeCatalog.models:providerInfo?.models)||[]} model={account?customModels.model:model} onModel={account?customModels.setModel:setModel} onManage={()=>embedded?.onOpenSettings?.('providers')} disabled={busy||running||uploading||Boolean(selected?.readOnly)}/>:undefined} panel={docked?{open:Boolean(sideTab),available:previews.length>0,toggle:()=>{if(sideTab)closeSide();else if(previews.length)setPreview(previews.at(-1)!.id);}}:undefined} docs={headerDocs} actionsHost={embedded?.taskDrawer} board={chatBoard?{title:chatBoard.title,disabled:!connection||demo,open:()=>void openChatBoard(chatBoard)}:undefined} hideContext hideBack={Boolean(embedded)} backLabel={!embedded&&boardChat?.context?(language==='ru'?'К доске':'Back to board'):undefined} contextMenuOnly={Boolean(embedded&&boardChat?.context)} close={embedded&&boardChat?.context?{label:language==='ru'?'Закрыть чат доски':'Close board chat',open:()=>embedded.onBack()}:undefined} newBoardChat={boardChat?.conversation?{disabled:busy||uploading,open:()=>void launchBoardChat(boardChat,true)}:undefined} title={selected?.customTitle||(boardChat?.context?boardChat.note.title:chatTitle(selected?.summary||(!job&&taskRun?.title)||undefined,t('Новый разговор')))} project={basename(taskRun?.projectPath||selected?.cwd||cwd)} provider={engineName} branch={selected?.gitBranch}
+        <ChatHeader model={docked&&!boardChat?.context?(liveConnection?<HeaderModelMenu connection={liveConnection} provider={provider} onProvider={embedded?.onProvider&&!selected&&!job&&!taskRun?embedded.onProvider:undefined} models={(account?customModels.models:provider==='claude'?claudeCatalog.models:providerInfo?.models)||[]} model={account?customModels.model:model} onModel={account?customModels.setModel:setModel} onManage={()=>embedded?.onOpenSettings?.('providers')} disabled={busy||running||uploading||Boolean(selected?.readOnly)}/>:<span className="header-model-chip header-model-chip-offline" aria-label={engineName}><ProviderMark provider={provider}/><span>{engineName}</span></span>):undefined} panel={docked?{open:Boolean(sideTab),available:previews.length>0,toggle:()=>{if(sideTab)closeSide();else if(previews.length)setPreview(previews.at(-1)!.id);}}:undefined} docs={headerDocs} actionsHost={embedded?.taskDrawer} board={chatBoard?{title:chatBoard.title,disabled:!liveConnection||demo,open:()=>void openChatBoard(chatBoard)}:undefined} hideContext hideBack={Boolean(embedded)} backLabel={!embedded&&boardChat?.context?(language==='ru'?'К доске':'Back to board'):undefined} contextMenuOnly={Boolean(embedded&&boardChat?.context)} close={embedded&&boardChat?.context?{label:language==='ru'?'Закрыть чат доски':'Close board chat',open:()=>embedded.onBack()}:undefined} newBoardChat={boardChat?.conversation?{disabled:busy||uploading,open:()=>void launchBoardChat(boardChat,true)}:undefined} title={selected?.customTitle||(boardChat?.context?boardChat.note.title:chatTitle(selected?.summary||(!job&&taskRun?.title)||undefined,t('Новый разговор')))} project={basename(taskRun?.projectPath||selected?.cwd||cwd)} provider={engineName} branch={selected?.gitBranch}
           status={!embedded&&otherStatus?{value:otherStatus,label:t('Другие чаты: {0}',runStatusLabel(otherStatus))}:undefined} onBack={()=>embedded?embedded.onBack():boardChat?.context?setTab('workspace'):setMobileChat(false)}
           context={undefined}
-          review={availableReview||taskRun?{disabled:!connection||demo||!!selected?.readOnly,open:()=>{setReviewPaths(undefined);setReviewOpen(true);},stats:availableReview&&availableReview.files!==undefined?{added:availableReview.added||0,removed:availableReview.removed||0,files:availableReview.files}:undefined}:undefined}
+          review={availableReview||taskRun?{disabled:!liveConnection||demo||!!selected?.readOnly,open:()=>{setReviewPaths(undefined);setReviewOpen(true);},stats:availableReview&&availableReview.files!==undefined?{added:availableReview.added||0,removed:availableReview.removed||0,files:availableReview.files}:undefined}:undefined}
           outputs={hasOutputs?{disabled:!connection||demo||loading,open:()=>setOutputsOpen(true)}:undefined}
-          subagents={agentMap.size>0&&parentChatId?{count:agentMap.size,running:[...agentMap.values()].filter(agent=>agent.status==='running').length,disabled:!connection||demo,open:()=>setAgentPanel({})}:undefined}
+          subagents={agentMap.size>0&&parentChatId?{count:agentMap.size,running:[...agentMap.values()].filter(agent=>agent.status==='running').length,disabled:!liveConnection||demo,open:()=>setAgentPanel({})}:undefined}
           reading={outputMessages.length>0||Boolean(job?.partial)?{disabled:loading||!history.length&&!job,open:()=>toggleReadingMode(true)}:undefined}
-          top={selected&&!demo&&!planned?{disabled:loading||busy,open:()=>void jumpHistory(true)}:undefined} detail={{value:detail,set:setDetailMode}}/>
+          top={selected&&!demo&&!planned?{disabled:loading||busy||!hostOnline,open:()=>void jumpHistory(true)}:undefined} detail={{value:detail,set:setDetailMode}}/>
       </>:tab==='workspace'?<header className="chat-header" data-section="board"><h1>{t("Доска")}</h1></header>:tab==='tasks'?null:<header className="chat-header" data-section={tab}>
         <div className="header-title"><h1>{tab==='connection'||tab==='chats'?t('Подключение к ПК'):tab==='settings'?t("Настройки"):docView==='files'?t('Файлы'):docView==='rules'?t("Правила"):t("История изменений")}</h1></div>
       </header>}
@@ -1417,21 +1509,21 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
       {demo && <div className="demo-banner">{t("Демо · пример интерфейса, без подключения к Claude")}<button onClick={() => void disconnect()}>{t("Подключить ПК →")}</button></div>}
       {/* Only a PC that answered /providers can say a provider is missing or signed out; an unreachable PC is the status line's job. */}
       {!canRun && !demo && !unreachable && providersLoaded && tab==='chats' && connection && !connection.workspaceId && (!embedded || connected) && <div className="network-banner" role="status">{account ? (embedded ? t("Подключение к модели недоступно. Проверьте его в настройках провайдеров.") : t("Подключение к модели недоступно. Проверьте его на ПК.")) : providerInfo?.error ? t(providerInfo.error) : providerInfo ? (embedded ? t("{0} недоступен. Установите приложение и войдите в аккаунт в настройках провайдеров.",engineName) : t("{0} недоступен. Установите приложение и войдите в аккаунт на ПК.",engineName)) : (embedded ? t("Обновите локальный сервер, чтобы включить {0}.",engineName) : t("Обновите сервер на ПК, чтобы включить {0}.",engineName))}</div>}
-      <Updates connection={connection} expanded={tab === 'settings'&&settingsPage === 'updates'} />
-      {tab==='chats'&&!readingMode&&chainControls&&connection&&(job?.id||selected?.sessionId)&&<ChatChainLink
-        key={[cacheScope,chainQuery,job?.id,selected?.sessionId].join('|')} connection={connection} onOpen={openTasks}
+      <Updates connection={liveConnection} expanded={tab === 'settings'&&settingsPage === 'updates'} />
+      {tab==='chats'&&!readingMode&&chainControls&&liveConnection&&(job?.id||selected?.sessionId)&&<ChatChainLink
+        key={[cacheScope,chainQuery,job?.id,selected?.sessionId].join('|')} connection={liveConnection} onOpen={openTasks}
         query={chainQuery+'&'+new URLSearchParams({...job?.id?{jobId:job.id}:{},...selected?.sessionId&&!selected.sessionId.startsWith('pending-')?{sessionId:selected.sessionId}:{}})}/>}
       {tab==='chats'&&taskRun&&!readingMode&&(history.length||job||selected)&&<button className="chat-task-entry" onClick={()=>setTaskPanel(true)}>{taskRun.title} · <span className={'task-stage-text task-stage-'+taskDisplayStage(taskRun)}>{taskRunStageLabel(taskRun)}</span></button>}
       </ChatOverlay>
       {contentTab === 'tasks' ? <TasksPage key={JSON.stringify([cacheScope,provider,account,taskCwd,embedded?.tasksPage?.initialId||taskChainId])}
-        initialId={embedded?embedded.tasksPage?.initialId:taskChainId} controls={chainControls}
-        improveScope={chainControls&&connection&&provider!=='gemini'?{connection,cwd:taskCwd,provider}:undefined}
-        onPrepareDraft={connection&&!busy&&!uploading?prepareTaskDraft:undefined} maxDraftLength={taskFileRoom?1024*1024:taskTextRoom}
-        unavailable={!connection||demo||connection.workspaceId?(embedded?t('Локальный сервер запускается…'):t('Подключитесь к ПК в настройках')):undefined}
-        scopePicker={connection&&!demo&&!connection.workspaceId&&<div className="tasks-scope">
+        initialId={embedded?embedded.tasksPage?.initialId:taskChainId} controls={liveConnection?chainControls:undefined}
+        improveScope={chainControls&&liveConnection&&provider!=='gemini'?{connection:liveConnection,cwd:taskCwd,provider}:undefined}
+        onPrepareDraft={liveConnection&&!busy&&!uploading?prepareTaskDraft:undefined} maxDraftLength={taskFileRoom?1024*1024:taskTextRoom}
+        unavailable={!liveConnection||demo||liveConnection.workspaceId?(embedded?t('Локальный сервер запускается…'):t('Подключитесь к ПК в настройках')):undefined}
+        scopePicker={liveConnection&&!demo&&!liveConnection.workspaceId&&<div className="tasks-scope">
           {/* The PC window chooses the provider and model here with the same menu as the chat header. */}
-          {docked?<HeaderModelMenu connection={connection} provider={provider} providers={taskProviders} onProvider={value=>{rememberDraft();setTaskProject(taskCwd);setTaskChainId(undefined);(embedded?.onTaskProvider||setProvider)(value);}} models={(account?customModels.models:provider==='claude'?claudeCatalog.models:providerInfo?.models)||[]} model={account?customModels.model:model} onModel={account?customModels.setModel:setModel} onManage={()=>embedded?.onOpenSettings?.('providers')} disabled={busy||uploading}/>
-          :<ProviderPicker connection={connection} value={provider} onChange={value=>{rememberDraft();setTaskProject(taskCwd);setTaskChainId(undefined);(embedded?.onTaskProvider||setProvider)(value);}} disabled={busy||uploading}/>}
+          {docked?<HeaderModelMenu connection={liveConnection} provider={provider} providers={taskProviders} onProvider={value=>{rememberDraft();setTaskProject(taskCwd);setTaskChainId(undefined);(embedded?.onTaskProvider||setProvider)(value);}} models={(account?customModels.models:provider==='claude'?claudeCatalog.models:providerInfo?.models)||[]} model={account?customModels.model:model} onModel={account?customModels.setModel:setModel} onManage={()=>embedded?.onOpenSettings?.('providers')} disabled={busy||uploading}/>
+          :<ProviderPicker connection={liveConnection} value={provider} onChange={value=>{rememberDraft();setTaskProject(taskCwd);setTaskChainId(undefined);(embedded?.onTaskProvider||setProvider)(value);}} disabled={busy||uploading}/>}
           {/* Any folder the AI works in, not only a Git project. */}
           <div className="project-folder-field"><span>{t('Рабочая папка')}</span>
             <ProjectFolderPicker label={t('Рабочая папка')} value={taskCwd} paths={[...new Set([...projectRoots,...(taskCwd?[taskCwd]:[]),...(cwd?[cwd]:[])])]} onChange={root=>{
@@ -1439,15 +1531,15 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
             }}/>
           </div>
         </div>}/> : contentTab === 'connection' ? connectView() : onboardingVisible ? connectView(true) : contentTab === 'workspace' ? (boardPane?null:<div className="center-message">{t('Подключитесь к ПК в настройках')}</div>) : (contentTab === 'files'||contentTab==='changelog') ? (connection||workspaceConnection) ? <DocumentLibrary connection={(connection||workspaceConnection)!} kind={docView} onKind={setDocView} onChat={connection?(root,prompt)=>{if(busy||uploading)return;newChat(root);setDraft(prompt);}:undefined} onFolderChat={connection?path=>newChat(path):undefined}/> : <div className="center-message">{t("Файлы доступны после подключения к ПК.")}</div> : contentTab === 'settings' ? <SettingsPanel connectionPanel={connectView()} online={!!pcStatus?.online} workspaceSelector={workspacePicker('settings')} page={settingsPage} onPage={page=>{setSettingsSubpage(null);setSettingsPage(page);}} subpageRequest={settingsSubpage} provider={provider} connection={connection} computerName={health.name} networkError={networkError} roots={projectRoots} cwd={cwd} onProject={root=>{newChat(root);setTab('settings');setSettingsPage('workspace');}} appearance={appearanceSettings} codexAccess={codexAccess} onCodexAccess={setCodexAccess} budget={budget} onBudget={setBudget}/> : <>
-        <ThreadPrimitive.Viewport className="conversation" ref={scroll} autoScroll={followLatest} scrollToBottomOnInitialize={false} scrollToBottomOnThreadSwitch={false} style={{overflowAnchor:'none'}} onScroll={() => {const el = scroll.current!;if(!el.getClientRects().length||tab!=='chats')return;const previous=lastScrollTop.current;nearBottom.current = el.scrollHeight-el.scrollTop-el.clientHeight<80;setShowScrollActions(fromStart||hasNewer!==null||!nearBottom.current);lastScrollTop.current = el.scrollTop;markScrolling();rememberPosition();acknowledgeVisibleActivity();if(hasOlder!==null&&el.scrollTop<previous&&el.scrollTop<=40)void extendHistory('older');else if(hasNewer!==null&&el.scrollTop>previous&&nearBottom.current)void extendHistory('newer');}}>
+        <ThreadPrimitive.Viewport className="conversation" ref={scroll} autoScroll={followLatest} scrollToBottomOnInitialize={false} scrollToBottomOnThreadSwitch={false} style={{overflowAnchor:'none'}} onScroll={() => {const el = scroll.current!;if(!el.getClientRects().length||tab!=='chats')return;const previous=lastScrollTop.current;if(stickingToBottom.current){if(el.scrollTop<previous-1){bottomStick.current?.();}else{el.scrollTop=el.scrollHeight;lastScrollTop.current=el.scrollTop;nearBottom.current=true;return;}}nearBottom.current = el.scrollHeight-el.scrollTop-el.clientHeight<80;setShowScrollActions(fromStart||hasNewer!==null||!nearBottom.current);lastScrollTop.current = el.scrollTop;markScrolling();rememberPosition();acknowledgeVisibleActivity();if(hasOlder!==null&&el.scrollTop<previous&&el.scrollTop<=40)void extendHistory('older');else if(hasNewer!==null&&el.scrollTop>previous&&nearBottom.current)void extendHistory('newer');}}>
           <div className="conversation-inner" tabIndex={-1}>{selected&&!demo&&unreachable&&history.length>0&&<p className="muted history-meta" role="status">{t("Офлайн · сохранённая копия")}</p>}{selected?.readOnly && <p className="info-card">{t("Только просмотр. Чтобы продолжить чат и работать с файлами, запустите сервер с папкой этого проекта: ")}{cwd}</p>}{demo&&<div className="conversation-date"><span />{t("ПРИМЕР РАЗГОВОРА")}<span /></div>}
             {/* A chat just started already shows its message and the running turn: no placeholder over them, so nothing jumps. */}
             {loading && (!history.length&&!job?.messages?.length&&!job?.partial&&!pendingSend?<ChatHistorySkeleton desktop={Boolean(embedded)}/>:history.length?<p className="history-page-status muted" role="status">{embedded?t("Загружаем историю…"):t("Загружаем историю с ПК…")}</p>:null)}
             {!loading && !visibleOutgoing && !history.length && !job && !selected && taskRun && <section className="task-chat-card" aria-label={t('Задача')}><button type="button" className={'task-chat-stage task-stage-text task-stage-'+taskDisplayStage(taskRun)} onClick={()=>setTaskPanel(true)}>{taskRunStageLabel(taskRun)}</button><h2>{taskRun.title}</h2>{taskRun.worktree&&<p className="task-chat-branch"><code>{taskRun.worktree.branch}</code></p>}{(taskRun.noteSnapshot?.description||'').trim()&&<p className="task-chat-criteria">{(taskRun.noteSnapshot?.description||'').trim().split('\n').slice(0,4).join('\n')}</p>}<p className="muted">{t('Проверьте подготовленный запрос и отправьте его, чтобы агент начал. Сам он не отправляется.')}</p></section>}
-            {!loading && selected && !history.length && !job && (unreachable||historyError&&hostDown(reach)?<div className="offline-empty muted" role="status"><p>{embedded?t('История чата загрузится, когда локальный сервер будет доступен.'):t("Этот чат ещё не сохранён на телефоне. Он загрузится, когда ПК будет доступен.")}</p><button className="secondary" onClick={()=>{retryNow();if(selected)void openSession(selected);}}>{t("Повторить")}</button></div>:<p className="muted">{t("В локальной истории пока нет сообщений. Проверьте, что этот чат открыт в {0} на ПК.",engineName)}</p>)}
-            {selected&&!planned&&!loading&&(history.length>0||!unreachable)&&(loadingOlder||historyError||hasOlder!==null)&&<p className="history-page-status muted" role="status" aria-live="polite">{loadingOlder?<span className="history-loading"><LoaderCircle size={16} aria-hidden="true"/>{t('Загружаем сообщения…')}</span>:historyError?<>{t('Не удалось обновить историю')}{!unreachable&&<small className="history-error-reason">{t(historyError)}</small>}</>:unreachable?(embedded?t('Остальная история загрузится, когда локальный сервер будет доступен'):t('Остальная история загрузится, когда ПК будет на связи')):t('Выше есть ещё сообщения · прокрутите вверх')}{historyError&&hasOlder!==null&&!unreachable&&<button className="text-button" onClick={()=>void extendHistory('older')}>{t('Повторить загрузку')}</button>}</p>}
-            <MessageList connection={connection} cwd={cwd} key={`${provider}-${navigation.current}`} jobId={job?.id} provider={provider} messages={shownTranscript} partialText={atTail&&job?.errorCode!=='codex_thread_busy'?job?.partial:undefined} streaming={atTail&&running&&!runUnknown} toolResults={toolResults} runningMessages={atTail?runningMessages:null} agents={agentMap} onSubagent={connection&&parentChatId ? openSubagent : undefined} mode={detail} turnChanges={changesByTurn} resultRoot={resultRoot} onReview={docked?undefined:openTurnReview}/>
-            {selected&&!planned&&!loading&&(loadingNewer||hasNewer!==null)&&<p className="history-page-status muted" role="status" aria-live="polite">{loadingNewer?<span className="history-loading"><LoaderCircle size={16} aria-hidden="true"/>{t('Загружаем сообщения…')}</span>:unreachable?(embedded?t('Остальная история загрузится, когда локальный сервер будет доступен'):t('Остальная история загрузится, когда ПК будет на связи')):t('Ниже есть более новые сообщения · прокрутите вниз')}{historyError&&hasNewer!==null&&!unreachable&&<button className="text-button" onClick={()=>void extendHistory('newer')}>{t('Повторить загрузку')}</button>}</p>}
+            {!loading && selected && !history.length && !job && (unreachable||!hostOnline||historyError&&hostDown(reach)?<div className="offline-empty muted" role="status"><p>{embedded?t('История чата загрузится, когда локальный сервер будет доступен.'):t("Этот чат ещё не сохранён на телефоне. Он загрузится, когда ПК будет доступен.")}</p>{hostOnline&&<button className="secondary" onClick={()=>{retryNow();if(selected)void openSession(selected);}}>{t("Повторить")}</button>}</div>:<p className="muted">{t("В локальной истории пока нет сообщений. Проверьте, что этот чат открыт в {0} на ПК.",engineName)}</p>)}
+            {selected&&!planned&&!loading&&(history.length>0||(!unreachable&&hostOnline))&&(loadingOlder||historyError||hasOlder!==null)&&<p className="history-page-status muted" role="status" aria-live="polite">{loadingOlder?<span className="history-loading"><LoaderCircle size={16} aria-hidden="true"/>{t('Загружаем сообщения…')}</span>:historyError?<>{t('Не удалось обновить историю')}{!unreachable&&<small className="history-error-reason">{t(historyError)}</small>}</>:(unreachable||!hostOnline)?(embedded?t('Остальная история загрузится, когда локальный сервер будет доступен'):t('Остальная история загрузится, когда ПК будет на связи')):t('Выше есть ещё сообщения · прокрутите вверх')}{historyError&&hasOlder!==null&&!unreachable&&hostOnline&&<button className="text-button" onClick={()=>void extendHistory('older')}>{t('Повторить загрузку')}</button>}</p>}
+            <MessageList connection={connection} cwd={cwd} key={`${provider}-${navigation.current}`} jobId={job?.id} provider={provider} messages={shownTranscript} partialText={atTail&&job?.errorCode!=='codex_thread_busy'?job?.partial:undefined} streaming={atTail&&running&&!runUnknown} toolResults={toolResults} runningMessages={atTail?runningMessages:null} agents={agentMap} onSubagent={liveConnection&&parentChatId ? openSubagent : undefined} mode={detail} turnChanges={changesByTurn} resultRoot={resultRoot} onReview={docked?undefined:openTurnReview}/>
+            {selected&&!planned&&!loading&&(loadingNewer||hasNewer!==null)&&<p className="history-page-status muted" role="status" aria-live="polite">{loadingNewer?<span className="history-loading"><LoaderCircle size={16} aria-hidden="true"/>{t('Загружаем сообщения…')}</span>:(unreachable||!hostOnline)?(embedded?t('Остальная история загрузится, когда локальный сервер будет доступен'):t('Остальная история загрузится, когда ПК будет на связи')):t('Ниже есть более новые сообщения · прокрутите вниз')}{historyError&&hasNewer!==null&&!unreachable&&hostOnline&&<button className="text-button" onClick={()=>void extendHistory('newer')}>{t('Повторить загрузку')}</button>}</p>}
             {planned&&running&&!shownTranscript.length&&!job?.partial&&<p className="plan-chat-working" role="status"><span aria-hidden="true"/>{t('Готовлю ответ…')}</p>}
             {planned&&!running&&!job&&!shownTranscript.length&&selected?.scheduledNote&&<p className="plan-chat-empty">{selected.scheduledNote}</p>}
             {job?.expiredApprovals?.map((item,index)=><p key={`expired-${index}`} className="approval-expired transcript-event" role="status">{t('Время ожидания истекло — агенту отправлен отказ')} · {item.tool}</p>)}
@@ -1458,9 +1550,9 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
               {visibleOutgoing.files.map(file=><div key={file.id}>{file.name}</div>)}
               <div style={{whiteSpace:'pre-wrap'}}>{visibleOutgoing.text}</div>
             </div></article>}
-            {connection&&!demo&&(job?.id||selected&&!selected.sessionId.startsWith('pending-'))&&
-              <ProviderEvents key={JSON.stringify([connection.url,connection.token,connection.workspaceId,provider,account,selected?.sessionId||job?.id])}
-                connection={connection} provider={provider} jobId={job?.id} sessionId={selected?.sessionId} running={running} visible={chatShown}/>}
+            {liveConnection&&!demo&&(job?.id||selected&&!selected.sessionId.startsWith('pending-'))&&
+              <ProviderEvents key={JSON.stringify([liveConnection.url,liveConnection.token,liveConnection.workspaceId,provider,account,selected?.sessionId||job?.id])}
+                connection={liveConnection} provider={provider} jobId={job?.id} sessionId={selected?.sessionId} running={running} visible={chatShown}/>}
             <div ref={bottom} />
           </div>
         </ThreadPrimitive.Viewport>
@@ -1480,23 +1572,23 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
         <div className="composer-area" hidden={planned||undefined}>{boardChat?.context&&<div className="board-context-chip">{boardChat.context.name}</div>}{plan&&!readingMode&&(running||plan.some(item=>item.status!=='completed'))&&<PlanBar items={plan}/>}
           {!readingMode&&<OutboxShelf items={outbox} busy={busy}/>}
           {/* Only lost contact needs a notice here; action details stay in the transcript. */}
-          {running&&job&&runUnknown&&!job.approvals.length&&!readingMode&&<RunningAction job={job} stopping={stopping} stopHint={Boolean(embedded)&&!runUnknown} lostAt={runUnknown?runLost??jobContact.current.at:undefined}/>}{!error&&connection&&!demo&&!readingMode&&!job?.approvals.length&&provider!=='gemini'&&<LimitAlert provider={provider} onOpen={embedded?(embedded.onOpenSettings?()=>embedded.onOpenSettings!('providers'):undefined):()=>{setSettingsPage('usage');setTab('settings');setMobileChat(true);}}/>}{error &&<div className="error-banner" role="alert">{t(error)}{t(error)===t(budgetRangeMessage)&&(!embedded?<button className="text-button" onClick={()=>{setError('');setSettingsSubpage('access');setSettingsPage('workspace');setTab('settings');setMobileChat(true);}}>{t('Открыть настройки бюджета')}</button>:embedded.onOpenSettings?<button className="text-button" onClick={()=>{setError('');embedded.onOpenSettings!('providers');}}>{t('Открыть настройки бюджета')}</button>:null)}<button aria-label={t("Закрыть ошибку")} className="icon-button" onClick={() => setError('')}><X size={14} /></button></div>}
+          {running&&job&&runUnknown&&!job.approvals.length&&!readingMode&&<RunningAction job={job} stopping={stopping} stopHint={Boolean(embedded)&&!runUnknown} lostAt={runUnknown?runLost??jobContact.current.at:undefined}/>}{!error&&liveConnection&&!demo&&!readingMode&&!job?.approvals.length&&provider!=='gemini'&&<LimitAlert provider={provider} onOpen={embedded?(embedded.onOpenSettings?()=>embedded.onOpenSettings!('providers'):undefined):()=>{setSettingsPage('usage');setTab('settings');setMobileChat(true);}}/>}{error &&<div className="error-banner" role="alert">{t(error)}{t(error)===t(budgetRangeMessage)&&(!embedded?<button className="text-button" onClick={()=>{setError('');setSettingsSubpage('access');setSettingsPage('workspace');setTab('settings');setMobileChat(true);}}>{t('Открыть настройки бюджета')}</button>:embedded.onOpenSettings?<button className="text-button" onClick={()=>{setError('');embedded.onOpenSettings!('providers');}}>{t('Открыть настройки бюджета')}</button>:null)}<button aria-label={t("Закрыть ошибку")} className="icon-button" onClick={() => setError('')}><X size={14} /></button></div>}
           {(rejectedDraft || job?.errorCode==='codex_thread_busy') && <div className="error-banner" role="alert"><p>{t(codexBusyMessage)}</p>{rejectedDraft && <><p>{rejectedDraft.restored?t("Сообщение и вложения возвращены в черновик. Нажмите «Отправить», когда чат освободится на ПК."):t("Новый черновик сохранён. Неотправленное сообщение и вложения можно добавить к нему.")}</p>{!rejectedDraft.restored && <button className="secondary" disabled={busy||running||uploading} onClick={addRejectedDraft}>{t("Добавить неотправленное сообщение в черновик")}</button>}</>}</div>}
           {!readingMode&&!planned&&(()=>{const folder=!selected&&!job&&!taskRun&&!boardChat?.context?{
               label:language==='ru'?'Папка чата':'Chat folder',value:cwd,paths:projects||health.roots,disabled:busy||uploading||demo,
               onChange:(root:string)=>{void api('/chat-library/projects',{cwd:root}).then(()=>{projectChosen.current=true;setCwd(root);window.dispatchEvent(new Event('pocket-chat-project-added'));}).catch(e=>setError(e.message));}
             }:undefined;return folder?<FolderChip {...folder}/>:null;})()}
-          <ChatComposer modelAction={embedded?.pointChat?.modelAction} improveScope={connection&&!connection.workspaceId&&!demo&&cwd&&provider!=='gemini'?{connection,cwd,provider}:undefined} scopeKey={JSON.stringify([cacheScope,account,provider,cwd,job?.sessionId||selected?.sessionId,tab,embedded?.visible])} onRevealBoardSelection={id=>{const selection=selectionForDraft;if(!selection?.ids.includes(id))return;const target={boardId:selection.boardId,root:selection.root,objectId:id,requestId:Date.now()};if(embedded)embedded.onRevealBoardSelection?.(target);else{setBoardReveal(target);setTab('workspace');setMobileChat(true);}}} boardSelection={embedded?.pointChat?null:selectionForDraft} text={draft} onText={setDraft} label={t("Сообщение {0}",engineName)}
+          <ChatComposer modelAction={embedded?.pointChat?.modelAction} improveScope={liveConnection&&!liveConnection.workspaceId&&!demo&&cwd&&provider!=='gemini'?{connection:liveConnection,cwd,provider}:undefined} scopeKey={JSON.stringify([cacheScope,account,provider,cwd,job?.sessionId||selected?.sessionId,tab,embedded?.visible])} onRevealBoardSelection={id=>{const selection=selectionForDraft;if(!selection?.ids.includes(id))return;const target={boardId:selection.boardId,root:selection.root,objectId:id,requestId:Date.now()};if(embedded)embedded.onRevealBoardSelection?.(target);else{setBoardReveal(target);setTab('workspace');setMobileChat(true);}}} boardSelection={embedded?.pointChat?null:selectionForDraft} text={draft} onText={setDraft} label={t("Сообщение {0}",engineName)}
             placeholder={demo?t("Подключите ПК, чтобы отправлять сообщения"):t("Что нужно сделать?")}
             disabled={demo||selected?.readOnly||boardMissing||Boolean(embedded&&readyChatTarget!==embeddedTarget)} uploading={uploading} busy={busy} stopping={stopping}
             mode={canQueue?'later':running?provider==='codex'?'steer':'queue':'send'} desktop={Boolean(embedded)} blockedReason={unreachable&&!canQueue&&!demo&&connection?(embedded?t('Локальный сервер недоступен · черновик сохранится'):t('Нет связи с ПК · черновик сохранится')):undefined} enterSends={enterSendsPreference(composerPreferences,Boolean(embedded))} keyHint={Boolean(embedded)}
             canSend={!(demo||boardMissing||!(canRun||canQueue||warming)||selected?.readOnly||busy||(loading||warming)&&Boolean(pendingSend)||uploading||!attachments.every(attachmentReady)||!draft.trim()&&!attachments.length)}
-            onBoardImage={connection&&boardChat?.context?data=>{const image=takeBoardImageDrag(data,connection,cwd);if(image)uploadBoardImages([image]);else setError(t('Это изображение относится к другой доске или подключению.'));}:undefined}
+            onBoardImage={liveConnection&&boardChat?.context?data=>{const image=takeBoardImageDrag(data,liveConnection,cwd);if(image)uploadBoardImages([image]);else setError(t('Это изображение относится к другой доске или подключению.'));}:undefined}
             attachments={attachments} onRemove={id=>{boardImageLoads.current.delete(id);setAttachments(old=>old.filter(a=>a.id!==id));}} onFiles={(files,options)=>upload(files,options)} onRetry={retryUpload} onInsertText={id=>void insertPastedText(id)} onRecall={recallLast} onSend={()=>void send()}
             stopLabel={runUnknown?t("Повторить связь"):t("Остановить {0}",engineName)} stopRetry={runUnknown} onStop={running?runUnknown?()=>retryNow():()=>void stopRun():undefined}
-            controls={<>{!docked&&embedded?.onProvider&&!selected&&!job&&!taskRun&&!boardChat?.context&&<ProviderPicker connection={connection||undefined} value={provider} onChange={embedded.onProvider} disabled={busy||uploading}/>}{(provider==='claude'||provider==='codex'||provider==='gemini')&&<AccessModeChip provider={provider} value={chatAccess} onChange={value=>void changeAccess(value)} running={running} liveChange={provider==='claude'} disabled={demo||Boolean(selected?.readOnly)}/>}{docked?null:account?<ModelPicker provider="custom" name={engineName} models={customModels.models} value={embedded?.pointChat?.model??customModels.model} onChange={customModels.setModel} disabled={busy||running||uploading||selected?.readOnly} disabledHint={running?t('Модель можно сменить после хода'):undefined}/>:<ModelPicker provider={provider} name={engineName} models={provider==='claude'?claudeCatalog.models:providerInfo?.models} value={model} onChange={setModel} disabled={busy||running||uploading||selected?.readOnly} disabledHint={running?t('Модель можно сменить после хода'):undefined} unavailable={provider==='claude'&&claudeCatalog.unavailable}/>}{(provider==='codex'||provider==='claude'&&!account)&&<EffortPicker provider={engineName} {...(provider==='claude'?claudeEffort:codexEffort)} disabled={busy||running||uploading||selected?.readOnly} disabledHint={running?t('Модель можно сменить после хода'):undefined}/>}</>}
-            usage={connection&&!demo&&provider!=='gemini'&&<UsageIndicator key={provider+connection.url+connection.token} connection={connection} provider={provider} models={[...(provider==='claude'?claudeCatalog.models.filter(item=>item.id===(model||claudeDefaultModel)).flatMap(item=>[item.id,item.name,item.resolvedModel||'']):[]),model||(provider==='claude'?'sonnet':providerInfo?.models?.find(item=>item.isDefault||providerInfo.models?.length===1)?.id||''),providerInfo?.models?.find(item=>item.id===model||!model&&(item.isDefault||providerInfo.models?.length===1))?.name||'']}/>}/>
-          {composerPreferences.showTokenStats!==false&&!readingMode&&!planned&&connection&&!demo&&<ChatGenerationFooter key={JSON.stringify([connection.url,connection.token,provider,account,selected?.sessionId])} connection={connection} provider={provider} account={account} sessionId={selected?.sessionId} job={job}/>}
+            controls={<>{!docked&&embedded?.onProvider&&!selected&&!job&&!taskRun&&!boardChat?.context&&<ProviderPicker connection={liveConnection||undefined} value={provider} onChange={embedded.onProvider} disabled={busy||uploading}/>}{(provider==='claude'||provider==='codex'||provider==='gemini')&&<AccessModeChip provider={provider} value={chatAccess} onChange={value=>void changeAccess(value)} running={running} liveChange={provider==='claude'} disabled={demo||Boolean(selected?.readOnly)}/>}{docked?null:account?<ModelPicker provider="custom" name={engineName} models={customModels.models} value={embedded?.pointChat?.model??customModels.model} onChange={customModels.setModel} disabled={busy||running||uploading||selected?.readOnly} disabledHint={running?t('Модель можно сменить после хода'):undefined}/>:<ModelPicker provider={provider} name={engineName} models={provider==='claude'?claudeCatalog.models:providerInfo?.models} value={model} onChange={setModel} disabled={busy||running||uploading||selected?.readOnly} disabledHint={running?t('Модель можно сменить после хода'):undefined} unavailable={provider==='claude'&&claudeCatalog.unavailable}/>}{(provider==='codex'||provider==='claude'&&!account)&&<EffortPicker provider={engineName} {...(provider==='claude'?claudeEffort:codexEffort)} disabled={busy||running||uploading||selected?.readOnly} disabledHint={running?t('Модель можно сменить после хода'):undefined}/>}</>}
+            usage={liveConnection&&!demo&&provider!=='gemini'&&<UsageIndicator key={provider+liveConnection.url+liveConnection.token} connection={liveConnection} provider={provider} models={[...(provider==='claude'?claudeCatalog.models.filter(item=>item.id===(model||claudeDefaultModel)).flatMap(item=>[item.id,item.name,item.resolvedModel||'']):[]),model||(provider==='claude'?'sonnet':providerInfo?.models?.find(item=>item.isDefault||providerInfo.models?.length===1)?.id||''),providerInfo?.models?.find(item=>item.id===model||!model&&(item.isDefault||providerInfo.models?.length===1))?.name||'']}/>}/>
+          {composerPreferences.showTokenStats!==false&&!readingMode&&!planned&&liveConnection&&!demo&&<ChatGenerationFooter key={JSON.stringify([liveConnection.url,liveConnection.token,provider,account,selected?.sessionId])} connection={liveConnection} provider={provider} account={account} sessionId={selected?.sessionId} job={job}/>}
         </div></ChatOverlay>
       </>}
     </main>

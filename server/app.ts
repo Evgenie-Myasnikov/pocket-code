@@ -707,7 +707,7 @@ export async function createApp(config: Config, jobs = new Jobs(), sdk: SDK = { 
   // Chat grid previews: computed only for the tiles a client shows, cached per session version, at most three transcript reads at once.
   const previews=new SessionPreviews({capacity:500,concurrency:3});
   type ListedSession=Awaited<ReturnType<typeof sessions>>[number];
-  const previewMessages=async(provider:'claude'|'codex'|'copilot'|'gemini',s:ListedSession)=>provider==='codex'?(await codex().messagePage(s.sessionId,{window:80})).messages
+  const previewMessages=async(provider:'claude'|'codex'|'copilot'|'gemini',s:ListedSession)=>provider==='codex'?(await codex().messagePage(s.sessionId,{window:100})).messages
     :provider==='copilot'||provider==='gemini'?(await (provider==='gemini'?gemini():copilot()).messages(s.sessionId)).slice(-300)
     :(await historyReads(JSON.stringify([provider,s.sessionId,s.cwd]),()=>sdk.getSessionMessages(s.sessionId,{dir:s.cwd}))).slice(-400).map(normalize).filter((m):m is NonNullable<typeof m>=>!!m);
   // Local image files need a permitted project folder, exactly like /message-attachment; read-only history shows inline images only.

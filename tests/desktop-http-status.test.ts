@@ -51,7 +51,7 @@ test('Windows host replies retain HTTP status without becoming connectivity fail
   const code=`using System;using System.Text;using System.Collections.Generic;using System.IO;using System.Net;using System.Net.Http;using System.Threading;using System.Threading.Tasks;using System.Web.Script.Serialization;
 ${preferences}
 ${failure}
-class Handler:HttpMessageHandler {public int Status;protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage r,CancellationToken c){if(Status==0)throw new HttpRequestException();if(Status==1)throw new TaskCanceledException();return Task.FromResult(new HttpResponseMessage((HttpStatusCode)Status){Content=new StringContent(Status==200?"{\\"ok\\":true}":"{\\"error\\":\\"Synthetic rejection\\"}")});}}
+class Handler:HttpMessageHandler {public int Status;protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage r,CancellationToken c){if(Status==0)throw new HttpRequestException();if(Status==1)throw new TaskCanceledException();if(Status==204)return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NoContent){Content=new StringContent("")});return Task.FromResult(new HttpResponseMessage((HttpStatusCode)Status){Content=new StringContent(Status==200?"{\\"ok\\":true}":"{\\"error\\":\\"Synthetic rejection\\"}")});}}
 class Probe {
     string storage;
     JavaScriptSerializer json=new JavaScriptSerializer();
@@ -72,6 +72,12 @@ ${send}
     public static int Main(string[] args){
         var probe=new Probe(args[0]);
         probe.ExpectOutcome(200);
+        using(var raw200=new HttpClient(new Handler{Status=200})){
+            if(probe.SendRaw(raw200,"/synthetic",false).GetAwaiter().GetResult()!="{\\"ok\\":true}")throw new Exception("SendRaw altered JSON payload");
+        }
+        using(var raw204=new HttpClient(new Handler{Status=204})){
+            if(probe.SendRaw(raw204,"/synthetic",false).GetAwaiter().GetResult()!="null")throw new Exception("SendRaw did not normalize empty 204 body");
+        }
         foreach(int status in new[]{404,403,409,500})probe.ExpectOutcome(status,"host_response",status);
         probe.preferences.Connect=true;
         probe.ExpectOutcome(0,"host_unreachable");

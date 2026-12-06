@@ -62,11 +62,19 @@
 /* As in Strata: each block of the rail has a quiet heading and its own icons on the right of that heading
    (Scheduled: collapse and "+"; Chats: new folder). */
 .desktop-app>.desktop-rail .desktop-list-heading{display:flex;align-items:center;justify-content:space-between;gap:4px;min-height:30px;padding:6px 2px 2px 8px;color:var(--muted)}
-.desktop-app>.desktop-rail .desktop-list-heading-title{display:inline-flex;align-items:center;gap:4px;min-width:0;margin:0;padding:0;border:0;background:transparent;color:inherit;font:inherit;font-size:calc(12px * var(--ui-scale,1));font-weight:var(--fw-semibold,600);letter-spacing:.01em;text-align:left}
+.desktop-app>.desktop-rail .desktop-list-heading-title{display:inline-flex;align-items:center;gap:4px;min-width:0;margin:0;padding:0;border:0;background:transparent;color:inherit;font:inherit;font-size:calc(12px * var(--ui-scale,1));font-weight:var(--fw-semibold);letter-spacing:.01em;text-align:left}
 .desktop-app>.desktop-rail button.desktop-list-heading-title{cursor:pointer}
 .desktop-app>.desktop-rail button.desktop-list-heading-title:hover{color:var(--text)}
+.desktop-app>.desktop-rail .desktop-list-heading-actions{display:inline-flex;align-items:center;gap:2px}
 .desktop-app>.desktop-rail .desktop-list-heading-action{flex:none;display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;min-width:28px;min-height:28px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--muted)}
-.desktop-app>.desktop-rail .desktop-list-heading-action:hover:not(:disabled){color:var(--text);background:var(--surface)}
+.desktop-app>.desktop-rail .desktop-list-heading-action:hover:not(:disabled),.desktop-app>.desktop-rail .desktop-list-heading-action[aria-pressed=true]{color:var(--text);background:var(--surface)}
+.desktop-app>.desktop-rail .desktop-chat-search{display:flex;align-items:center;gap:6px;margin:2px 4px 6px;padding:4px 8px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--bg);color:var(--muted);transition:border-color var(--dur-short)}
+.desktop-app>.desktop-rail .desktop-chat-search:focus-within{border-color:color-mix(in srgb,var(--accent) 55%,var(--line));color:var(--text)}
+.desktop-app>.desktop-rail .desktop-chat-search input{flex:1;min-width:0;padding:2px 0;border:0;background:transparent;color:var(--text);font-size:calc(12.5px * var(--ui-scale,1));outline:none}
+.desktop-app>.desktop-rail .desktop-chat-search input::placeholder{color:var(--muted)}
+.desktop-app>.desktop-rail .desktop-chat-search .icon-button{width:22px;height:22px;min-width:22px;min-height:22px;padding:0;border-radius:5px;color:var(--muted)}
+.desktop-app>.desktop-rail .desktop-chat-search .icon-button:hover{color:var(--text);background:var(--surface)}
+.desktop-app>.desktop-rail .desktop-chat-search-empty{margin:10px 8px;font-size:calc(12.5px * var(--ui-scale,1));text-align:center}
 
 /* A folder is moved by holding it with the mouse; while it is held it is dimmed. */
 .desktop-app>.desktop-rail .desktop-chat-list .desktop-sessions>button.desktop-chat-folder[draggable=true]{cursor:grab}

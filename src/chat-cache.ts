@@ -25,8 +25,20 @@ export function writeChatCache(scope:string,provider:string,id:string,value:unkn
     localStorage.setItem(PREFIX+scope+':'+provider,JSON.stringify(kept));
   }catch{/* Storage exhaustion must never prevent reading or sending a chat. */}
 }
+/** Remove one oversized or stale quick-cache entry without re-serializing its replacement. */
+export function removeChatCacheEntry(scope:string,provider:string,id:string){
+  try{
+    const storageKey=PREFIX+scope+':'+provider,raw=localStorage.getItem(storageKey);
+    if(!raw)return;
+    const entries=JSON.parse(raw) as Record<string,Entry>;
+    if(!Object.prototype.hasOwnProperty.call(entries,id))return;
+    delete entries[id];
+    localStorage.setItem(storageKey,JSON.stringify(entries));
+  }catch{/* Optional quick cache. */}
+}
 export function clearChatCache(){
   void clearHistoryCache();void clearBoardThumbnails();
+  if(typeof window!=='undefined')window.dispatchEvent(new Event('pocket-chat-cache-cleared'));
   try{for(const key of Object.keys(localStorage))if(key.startsWith(PREFIX))localStorage.removeItem(key);}catch{/* unavailable storage */}
 }
 export type RemovedTranscripts={hostScope:string;url:string;provider:string;ids:string[];reason:'deleted'|'unavailable'};

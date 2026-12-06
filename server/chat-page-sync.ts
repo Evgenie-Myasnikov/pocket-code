@@ -4,13 +4,19 @@ import type {ChatMessage} from './types.js';
 type Page={messages:ChatMessage[];previous?:number|null;next?:number|null;total?:number};
 type Snapshot={context:string;hashes:Map<string,string>};
 const hash=(value:unknown)=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const messageHashes=new WeakMap<ChatMessage,string>();
+const messageHash=(message:ChatMessage)=>{
+ let value=messageHashes.get(message);
+ if(!value){value=hash(message);messageHashes.set(message,value);}
+ return value;
+};
 
 /** Retains fingerprints only; an unknown revision falls back to a full authorized page. */
 export class ChatPageSync{
  private snapshots=new Map<string,Snapshot>();
  private weight=0;
  respond(context:string,page:Page,known?:string):Page&{revision:string;unchanged?:boolean;delta?:boolean;order?:string[]}{
-  const hashes=new Map(page.messages.map(message=>[message.id,hash(message)])),revision=hash([context,[...hashes],page.previous,page.next,page.total]);
+  const hashes=new Map(page.messages.map(message=>[message.id,messageHash(message)])),revision=hash([context,[...hashes],page.previous,page.next,page.total]);
   const prior=known?this.snapshots.get(known):undefined;
   if(!this.snapshots.has(revision)){
    this.snapshots.set(revision,{context,hashes});this.weight+=hashes.size;

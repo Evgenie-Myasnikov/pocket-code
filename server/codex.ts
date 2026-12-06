@@ -54,9 +54,11 @@ export class CodexService {
   private itemReads = coalesceReads<string, { metadata: any; items: any[] }>(0, 8);
   private messageReads = coalesceReads<string, ChatMessage[]>(0, 8);
   private pageReads = coalesceReads<string, { messages: ChatMessage[]; start: number; stop: number; previous: number | null; next: number | null }>(0, 8);
-  private pageCache = new Map<string, { id: string; updatedAt: unknown; page: { messages: ChatMessage[]; start: number; stop: number; previous: number | null; next: number | null } }>();
+  private pageCache = new Map<string, { id: string; updatedAt: unknown; historyMode: unknown; page: { messages: ChatMessage[]; start: number; stop: number; previous: number | null; next: number | null } }>();
+  private countCache = new Map<string, { updatedAt: unknown; historyMode: unknown; count: number }>();
   private invalidatePages(id?: string) {
-    if (!id) { this.pageCache.clear(); return; }
+    if (!id) { this.pageCache.clear(); this.countCache.clear(); return; }
+    this.countCache.delete(id);
     for (const [key, entry] of this.pageCache) if (entry.id === id) this.pageCache.delete(key);
   }
   private hasRunningJob(id: string) {
@@ -240,18 +242,31 @@ export class CodexService {
   }
   async messageCount(id: string): Promise<number> {
     // Counting must not decode images or enforce a whole-conversation display limit.
+    const metadata = await this.readThread(id, false, true);
+    const cacheable = metadata.updatedAt != null && metadata.status?.type !== 'active' && !this.hasRunningJob(id);
+    if (cacheable) {
+      const hit = this.countCache.get(id);
+      if (hit && hit.updatedAt === metadata.updatedAt && hit.historyMode === metadata.historyMode) {
+        this.countCache.delete(id); this.countCache.set(id, hit);
+        return hit.count;
+      }
+    }
     let count = 0;
-    for await (const item of this.historyItems(id)) if (isCodexMessage(item)) count++;
+    for await (const item of this.historyItems(id, metadata)) if (isCodexMessage(item)) count++;
+    if (cacheable) {
+      this.countCache.delete(id); this.countCache.set(id, { updatedAt: metadata.updatedAt, historyMode: metadata.historyMode, count });
+      while (this.countCache.size > 64) this.countCache.delete(this.countCache.keys().next().value!);
+    }
     return count;
   }
   async messagePage(id: string, options: { offset?: number; window?: number; end?: number; fromStart?: boolean }) {
     const cacheKey = JSON.stringify([id, options.window ?? null, options.offset ?? 0, options.end ?? null, Boolean(options.fromStart)]);
     return this.pageReads(cacheKey, async () => {
       const metadata = await this.readThread(id, false, true);
-      const cacheable = metadata.historyMode === 'paginated' && metadata.updatedAt != null && metadata.status?.type !== 'active' && !this.hasRunningJob(id);
+      const cacheable = metadata.updatedAt != null && metadata.status?.type !== 'active' && !this.hasRunningJob(id);
       if (cacheable) {
         const hit = this.pageCache.get(cacheKey);
-        if (hit && hit.updatedAt === metadata.updatedAt) {
+        if (hit && hit.updatedAt === metadata.updatedAt && hit.historyMode === metadata.historyMode) {
           this.pageCache.delete(cacheKey); this.pageCache.set(cacheKey, hit);
           return hit.page;
         }
@@ -271,6 +286,7 @@ export class CodexService {
         selected.push({ item, index, bytes: size }); bytes += size;
         if (tail) while (selected.length > 1 && (selected.length > limit || bytes > budget)) bytes -= selected.shift()!.bytes;
       }
+      const scannedAll = end === Infinity && (tail || !more);
       const messages: ChatMessage[] = [];
       let start = selected[0]?.index ?? Math.min(offset, total), stop = start, displayBytes = 0;
       // Tail windows keep the newest messages when local image decoding expands the payload.
@@ -287,8 +303,12 @@ export class CodexService {
       const page = { messages, start, stop, previous: start || null, next: !tail && stop < end && (more || stop < total) ? stop : null };
       if (cacheable) {
         this.pageCache.delete(cacheKey);
-        this.pageCache.set(cacheKey, { id, updatedAt: metadata.updatedAt, page });
-        while (this.pageCache.size > 16) this.pageCache.delete(this.pageCache.keys().next().value!);
+        this.pageCache.set(cacheKey, { id, updatedAt: metadata.updatedAt, historyMode: metadata.historyMode, page });
+        while (this.pageCache.size > 32) this.pageCache.delete(this.pageCache.keys().next().value!);
+        if (scannedAll) {
+          this.countCache.delete(id); this.countCache.set(id, { updatedAt: metadata.updatedAt, historyMode: metadata.historyMode, count: total });
+          while (this.countCache.size > 64) this.countCache.delete(this.countCache.keys().next().value!);
+        }
       }
       return page;
     });

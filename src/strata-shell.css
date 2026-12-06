@@ -19,7 +19,7 @@
    answer without moving the text. Paragraph and message gaps are small and even. */
 :root[data-theme][data-theme] .conversation-inner article.message.assistant{position:relative;margin:0 0 var(--chat-block-gap,4px)}
 :root[data-theme][data-theme] .conversation-inner article.message.assistant .markdown>:last-child{margin-bottom:0}
-:root[data-theme][data-theme] .conversation-inner article.message.assistant:not(:last-of-type)>.message-actions{position:absolute;right:0;bottom:-6px;z-index:2;min-height:0;margin:0;opacity:0;pointer-events:none;transition:opacity var(--dur-short,.16s)}
+:root[data-theme][data-theme] .conversation-inner article.message.assistant:not(:last-of-type)>.message-actions{position:absolute;right:0;bottom:-8px;z-index:2;min-height:0;margin:0;padding:2px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--panel);box-shadow:var(--shadow-sm);opacity:0;pointer-events:none;transition:opacity var(--dur-short,.16s)}
 :root[data-theme][data-theme] .conversation-inner article.message.assistant:not(:last-of-type):is(:hover,:focus-within)>.message-actions{opacity:1;pointer-events:auto}
 :root[data-theme][data-theme][data-theme] .desktop-app .desktop-main .embedded-chat header.chat-header.chat-header-panel .header-title{background:transparent;border:0;border-radius:0;box-shadow:none;padding:0}
 :root[data-theme][data-theme][data-theme] .desktop-app .desktop-main .embedded-chat header.chat-header.chat-header-panel .chat-header-actions :is(.icon-button,.chat-menu-button){background:transparent;border:0;box-shadow:none}

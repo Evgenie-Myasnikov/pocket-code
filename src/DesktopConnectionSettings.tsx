@@ -30,6 +30,7 @@ export function DesktopConnectionSettings({state,action}:{state:DesktopState;act
   const restartNote=t('Применяется при следующем запуске локального сервера');
   return <>
     <SettingsBlock title={t('Доступ с телефона')}>
+      <SettingsLine><p className="muted">{t('Чаты на этом ПК работают напрямую через установленных провайдеров и локальный кэш. Сетевой сервер и QR нужны только для синхронизации с телефоном.')}</p></SettingsLine>
       {supportsPhoneSetting&&<SwitchRow title={t('Разрешить доступ с телефона')} note={restartNote} checked={!!state.phoneAccess} disabled={state.busy} onChange={value=>void action('settings',{phoneAccess:value})}/>}
       {supportsPhoneSetting&&state.online&&state.activePhoneAccess!==undefined&&state.activePhoneAccess!==state.phoneAccess&&<SettingsLine><p role="status">{state.activePhoneAccess?t('В текущем сеансе сервера доступ с телефона ещё активен.'):t('Доступ с телефона включён в настройках. Подключение с телефона пока недоступно.')}</p></SettingsLine>}
       {sharing&&<SettingRow title={t('Сервер ПК')}><span className="settings-value ok"><span className="settings-dot on" aria-hidden="true"/>{state.hostBusy?t('В работе'):t('В сети')}</span></SettingRow>}

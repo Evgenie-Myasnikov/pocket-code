@@ -272,11 +272,17 @@ public sealed class PocketDesktop:Form {
         tray.BalloonTipClicked+=(_,e)=>{OpenRunAlert();CompleteRunAlert();};tray.BalloonTipClosed+=(_,e)=>CompleteRunAlert();
         FormClosing+=(_,e)=>{if(!exiting&&e.CloseReason==CloseReason.UserClosing){e.Cancel=true;Hide();}else{timer.Stop();if(owner!=null){owner.Dispose();owner=null;}tray.Visible=false;}};
         timer.Tick+=async(_,e)=>await Poll();
-        Shown+=async(_,e)=>{try{if(Array.IndexOf(args,"--background")>=0&&!reopen)Hide();await InitializeWeb();}catch(Exception error){status=error.Message;initialized.TrySetException(error);MessageBox.Show(error.Message+"\nRun the desktop installer again. Microsoft Edge WebView2 Runtime must be installed.","Pocket Code",MessageBoxButtons.OK,MessageBoxIcon.Error);return;}
-            if(preview)return;
-            // Host polling must not depend on this write; a later settings change saves again.
-            try{Save();}catch(IOException){}catch(UnauthorizedAccessException){}
-            timer.Start();await Poll();};
+        Shown+=async(_,e)=>{
+            if(Array.IndexOf(args,"--background")>=0&&!reopen)Hide();
+            Task startupPoll=null;
+            if(!preview){
+                // Start checking or launching the local provider runtime alongside WebView2 initialization.
+                // Host polling must not depend on this write; a later settings change saves again.
+                try{Save();}catch(IOException){}catch(UnauthorizedAccessException){}
+                timer.Start();startupPoll=Poll();
+            }
+            try{await InitializeWeb();}catch(Exception error){status=error.Message;initialized.TrySetException(error);MessageBox.Show(error.Message+"\nRun the desktop installer again. Microsoft Edge WebView2 Runtime must be installed.","Pocket Code",MessageBoxButtons.OK,MessageBoxIcon.Error);return;}
+            if(startupPoll!=null)await startupPoll;};
     }
     async Task InitializeWeb(){
         string ui=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"ui");if(!File.Exists(Path.Combine(ui,"index.html")))throw new FileNotFoundException("Desktop interface is missing.");
@@ -372,11 +378,14 @@ public sealed class PocketDesktop:Form {
             }else if(action=="write"){
                 string endpoint=message.ContainsKey("endpoint")?message["endpoint"] as string:null;
                 if(preview||!DesktopReadPolicy.AllowsWrite(endpoint)||!message.ContainsKey("data"))throw new InvalidOperationException("This desktop action is not allowed.");
-                result=await Send(reader,endpoint,true,json.Serialize(message["data"]));
+                string raw=await SendRaw(reader,endpoint,true,json.Serialize(message["data"]));
+                ReplyRawJson("{\"id\":"+json.Serialize(id)+",\"value\":"+raw+"}");return;
             }else if(action=="read"){
                 string endpoint=message.ContainsKey("endpoint")?message["endpoint"] as string:null;
                 if(preview||!DesktopReadPolicy.Allows(endpoint))throw new InvalidOperationException("This desktop request is not allowed.");
-                await reads.WaitAsync();try{result=await Send(reader,endpoint,false);}finally{reads.Release();}
+                string raw;
+                await reads.WaitAsync();try{raw=await SendRaw(reader,endpoint,false);}finally{reads.Release();}
+                ReplyRawJson("{\"id\":"+json.Serialize(id)+",\"value\":"+raw+"}");return;
             }else{
                 if(action=="pairing-role"){
                       string role=message.ContainsKey("role")?message["role"] as string:"host";string workspaceId=message.ContainsKey("workspaceId")?message["workspaceId"] as string:null;
@@ -391,7 +400,7 @@ public sealed class PocketDesktop:Form {
                     else if(action=="device-approve"||action=="device-reject"){result=await Send(reader,"/devices/"+parsed+(action=="device-approve"?"/approve":"/reject"),true);}
                     else{string deviceName=message.ContainsKey("name")?message["name"] as string:null;if(String.IsNullOrWhiteSpace(deviceName)||deviceName.Length>80)throw new InvalidOperationException("Invalid device name.");result=await Send(reader,"/devices/"+parsed+"/rename",true,json.Serialize(new{name=deviceName}));}
                 }
-                else if(action=="restart-host"){if(!preview&&!online&&!changing){changing=true;Push();try{while(polling&&!exiting)await Task.Delay(50);if(!exiting&&!online&&(owner==null||owner.ActiveCount==0)){if(owner!=null){owner.Dispose();owner=null;}nextAttempt=DateTime.MinValue;Launch();}}finally{changing=false;Push();}}}
+                else if(action=="restart-host"){if(!preview&&!online&&!changing){changing=true;Push();try{while(polling&&!exiting)await Task.Delay(50);if(!exiting&&!online&&(owner==null||owner.ActiveCount==0)){if(owner!=null){owner.Dispose();owner=null;}nextAttempt=DateTime.MinValue;Launch();timer.Interval=500;}}finally{changing=false;Push();}}}
                 else if(action=="jira"){if(!preview&&jiraUrl!=null)OpenUrl(jiraUrl);}
                 else if(action=="check-update"){await Send(reader,"/updates/check",true);StartUpdate();}
                 else if(action=="settings"){
@@ -408,7 +417,8 @@ public sealed class PocketDesktop:Form {
         }catch(DesktopBridgeFailure error){Reply(new{id=id,error=error.Message,code=error.Code,status=error.Status});}
         catch(Exception error){Reply(new{id=id,error=error.Message});}
     }
-    void Reply(object message){if(exiting||IsDisposed)return;try{if(web.CoreWebView2!=null)web.CoreWebView2.PostWebMessageAsJson(json.Serialize(message));}catch(InvalidOperationException){}}
+    void ReplyRawJson(string payload){if(exiting||IsDisposed)return;try{if(web.CoreWebView2!=null)web.CoreWebView2.PostWebMessageAsJson(payload);}catch(InvalidOperationException){}catch(ArgumentException){}}
+    void Reply(object message){ReplyRawJson(json.Serialize(message));}
     void Push(){if(webReady&&!exiting)Reply(new{state=Snapshot()});}
     static string Field(Dictionary<string,object> item,string name){object value;return item.TryGetValue(name,out value)?Convert.ToString(value):"";}
     async Task PollRunNotifications(){
@@ -456,6 +466,10 @@ public sealed class PocketDesktop:Form {
     bool StartupEnabled(){using(var key=Registry.CurrentUser.OpenSubKey(RunKey))return key!=null&&key.GetValue("PocketCode")!=null;}
     void SetStartup(bool enabled){using(var key=Registry.CurrentUser.CreateSubKey(RunKey)){if(enabled)key.SetValue("PocketCode","\""+Application.ExecutablePath+"\" --background --source \""+preferences.Source+"\"");else key.DeleteValue("PocketCode",false);}}
     async Task<object> Send(HttpClient client,string endpoint,bool post,string requestBody="{}"){
+        string body=await SendRaw(client,endpoint,post,requestBody);
+        try{return json.DeserializeObject(body);}catch{return null;}
+    }
+    async Task<string> SendRaw(HttpClient client,string endpoint,bool post,string requestBody="{}"){
         string token=File.ReadAllText(Path.Combine(storage,"connection-key.txt")).Trim();
         using(var request=new HttpRequestMessage(post?HttpMethod.Post:HttpMethod.Get,"http://127.0.0.1:4318/api"+endpoint)){
             request.Headers.Authorization=new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer",token);if(post)request.Content=new StringContent(requestBody,Encoding.UTF8,"application/json");
@@ -464,8 +478,14 @@ public sealed class PocketDesktop:Form {
             catch(HttpRequestException){throw new DesktopBridgeFailure("host_unreachable","The PC host is not answering.");}
             catch(TaskCanceledException){throw new DesktopBridgeFailure("host_timeout","The PC host did not answer in time.");}
             using(var response=sent){
-                string body=await response.Content.ReadAsStringAsync();object parsed=null;try{parsed=json.DeserializeObject(body);}catch{}
-                if(!response.IsSuccessStatusCode){var fields=parsed as Dictionary<string,object>;throw new DesktopBridgeFailure("host_response",fields!=null&&fields.ContainsKey("error")?Convert.ToString(fields["error"]):"Host request failed: "+(int)response.StatusCode,(int)response.StatusCode);}return parsed;
+                string body=await response.Content.ReadAsStringAsync();
+                if(!response.IsSuccessStatusCode){object parsed=null;try{parsed=json.DeserializeObject(body);}catch{}
+                var fields=parsed as Dictionary<string,object>;throw new DesktopBridgeFailure("host_response",fields!=null&&fields.ContainsKey("error")?Convert.ToString(fields["error"]):"Host request failed: "+(int)response.StatusCode,(int)response.StatusCode);}
+                string trimmed=body==null?"":body.Trim();
+                if(trimmed.Length==0)return "null";
+                char first=trimmed[0];
+                if(first=='{'||first=='['||first=='"'||first=='-'||char.IsDigit(first)||trimmed=="true"||trimmed=="false"||trimmed=="null")return trimmed;
+                return json.Serialize(body);
             }
         }
     }
@@ -508,7 +528,7 @@ public sealed class PocketDesktop:Form {
             if(owner!=null){status="Starting the host / restoring connection…";return;}
             status=preferences.AutoReconnect?"Host unavailable. Reconnecting…":"Disconnected";tray.Text=preferences.RunLanguage=="ru"?"Pocket Code · нет подключения":"Pocket Code · disconnected";
             if((autoStartPending||preferences.AutoReconnect)&&DateTime.UtcNow>=nextAttempt){autoStartPending=false;Launch();}
-        }catch(Exception error){status=error.Message;nextAttempt=DateTime.UtcNow.AddSeconds(30);}finally{polling=false;Push();}
+        }catch(Exception error){status=error.Message;nextAttempt=DateTime.UtcNow.AddSeconds(30);}finally{polling=false;timer.Interval=!online&&owner!=null?500:4000;Push();}
     }
     void Launch(){
         string script=Path.Combine(preferences.Source,"scripts","start.ps1");if(!File.Exists(script))throw new FileNotFoundException("Pocket Code source folder is missing. Run the installer from its new location.");

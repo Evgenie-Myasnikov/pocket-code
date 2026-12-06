@@ -23,6 +23,7 @@ import {useChatShortcuts} from './use-chat-shortcuts';
 import {useComposerPreferences,enterSends} from './composer-preferences';
 import {detailMode,setDetailMode} from './detail-mode';
 import {chatCacheScope,forgetChatTranscripts,readChatCache,writeChatCache,type RemovedTranscripts} from './chat-cache';
+import {DESKTOP_CACHE_SCOPE,hydrateChatFromDisk,hydrateRecentChats,prefetchChat,prewarmRecentChats} from './chat-cache-store';
 import {transcriptScope} from './chat-history-cache';
 import {DesktopSettings} from './DesktopSettings';
 import {DesktopWorkspaces} from './DesktopWorkspaces';
@@ -58,7 +59,11 @@ import {useBackNavigation,useModal} from './navigation';
 import type {JobView} from '../server/types';
 import type {BoardLink,Session} from './session';
 type Provider='claude'|'codex'|'copilot'|'gemini';
+type LaneMap<T>=Record<Provider,T[]>;
 const chatLanes:Provider[]=['claude','codex','copilot','gemini'];
+const readCachedLane=(lane:Provider)=>(readChatCache<Session[]>('desktop-local',lane,'sessions')||[]).map(item=>({...item,provider:lane}));
+const initialSessions=():LaneMap<Session>=>({claude:readCachedLane('claude'),codex:readCachedLane('codex'),copilot:readCachedLane('copilot'),gemini:readCachedLane('gemini')});
+const emptyJobs=():LaneMap<JobView>=>({claude:[],codex:[],copilot:[],gemini:[]});
 const connection:Connection={url:'http://127.0.0.1:4318',token:'',desktop:true};
 const initial:DesktopState={online:false,busy:false,status:'',startup:false,autoReconnect:true,internet:true,addresses:[],jira:false};
 const name=(path:string)=>path.split(/[\\/]/).filter(Boolean).at(-1)||path;
@@ -96,10 +101,10 @@ export function DesktopApp(){
   const [provider,setProvider]=useState<Provider>(()=>{const value=saved('provider','claude');return value==='codex'||value==='copilot'||value==='gemini'?value:'claude';});
   const [scheduleEditor,setScheduleEditor]=useState<ScheduledTask|'new'|null>(null);
   const [chatAction,setChatAction]=useState<ChatActionTarget|null>(null),[attachedProjects,setAttachedProjects]=useState<string[]>([]);
-  const [otherSessions,setOtherSessions]=useState<Session[]>([]),[otherJobs,setOtherJobs]=useState<JobView[]>([]);
   // Set right before a provider switch that must keep the chat on screen: a chat of another provider opened from the list, or the provider chosen inside a new chat.
   const keepChat=useRef(false);
-  const [project,setProject]=useState(''),[sessions,setSessions]=useState<Session[]>([]),[projects,setProjects]=useState<string[]>([]),[jobs,setJobs]=useState<JobView[]>([]);
+  const [project,setProject]=useState(''),[sessionsByLane,setSessionsByLane]=useState<LaneMap<Session>>(initialSessions),[projects,setProjects]=useState<string[]>(()=>readChatCache<string[]>('desktop-local','all','projects')||[]),[jobsByLane,setJobsByLane]=useState<LaneMap<JobView>>(emptyJobs);
+  const jobsFetchedAt=useRef<Record<Provider,number>>({claude:0,codex:0,copilot:0,gemini:0});
   const projectSpaces=useProjectWorkspaces(state.online?connection:null);
   const [noticeTarget,setNoticeTarget]=useState<BoardNoticeTarget|null>(null);
   const [localBoards,setLocalBoards]=useState(true);
@@ -138,7 +143,7 @@ export function DesktopApp(){
   }
   useDesktopRunNotifications(state.online?connection:null,language,openNotificationChat,openTasks);
   useEffect(()=>{
-    persist('provider',provider);setSessions(readChatCache<Session[]>('desktop-local',provider,'sessions')||[]);setJobs([]);
+    persist('provider',provider);
     const boardTarget=boardChat&&(boardChat.taskRun?.provider||boardChat.note.chat?.provider||(boardChat.conversation?readBoardConversation(boardChat.conversation.key)?.provider:undefined))===provider?boardChat:null;
     const alertTarget=notificationChat?.provider===provider?notificationChat:null;
     const keep=keepChat.current;keepChat.current=false;
@@ -148,19 +153,68 @@ export function DesktopApp(){
     // A board chat open beside the board switches to this provider's chat of the same board.
     if(!boardTarget&&boardChat?.context&&!boardChat.taskRun)void openBoardChat(laneTarget(boardChat));
   },[provider]);
+  // Read every provider's chat list from one stable poll (no re-fetch storm or running-dot flicker when switching chats across providers).
   useEffect(()=>{if(!state.online)return;let active=true;setLoading(true);
-    const stop=startVisiblePoll(async()=>{const epoch=libraryEpoch.current;try{const list=await request<Session[]>(connection,`/sessions?provider=${provider}`);if(!active||epoch!==libraryEpoch.current)return;setSessions(old=>shareSnapshot(old,list));writeChatCache('desktop-local',provider,'sessions',list);setError('');}catch(e){if(active&&!(e as {code?:string}).code?.startsWith('host_'))setError((e as Error).message);}finally{if(active)setLoading(false);}},10000);return()=>{active=false;stop();};
-  },[state.online,provider,revision]);
-  useEffect(()=>{if(!state.online)return;let active=true;const stop=startVisiblePoll(async()=>{try{const folders=await request<string[]>(connection,'/projects');if(active)setProjects(old=>shareSnapshot(old,folders));}catch{/* Session project folders remain available. */}},60000);return()=>{active=false;stop();};},[state.online,revision]);
-  useEffect(()=>{if(!state.online)return;let active=true;const stop=startVisiblePoll(async()=>{const epoch=libraryEpoch.current;try{const runs=await request<JobView[]>(connection,`/jobs?provider=${provider}`);if(active&&epoch===libraryEpoch.current)setJobs(old=>shareSnapshot(old,runs));}catch{/* Keep the last known run state during a transient disconnect. */}},1000);return()=>{active=false;stop();};},[state.online,provider,revision]);
-  // The list shows every provider's chats. The open provider is read by the polls above; the others are read here, less often.
-  useEffect(()=>{
-    const others=chatLanes.filter(lane=>lane!==provider),cached=(lane:Provider)=>(readChatCache<Session[]>('desktop-local',lane,'sessions')||[]).map(item=>({...item,provider:lane}));
-    setOtherSessions(others.flatMap(cached));setOtherJobs([]);
-    if(!state.online)return;let active=true;
-    const stopSessions=startVisiblePoll(async()=>{const lists=await Promise.all(others.map(async lane=>{try{const list=await request<Session[]>(connection,`/sessions?provider=${lane}`);writeChatCache('desktop-local',lane,'sessions',list);return list.map(item=>({...item,provider:lane}));}catch{return cached(lane);}}));if(active)setOtherSessions(old=>shareSnapshot(old,lists.flat()));},15000);
-    const stopJobs=startVisiblePoll(async()=>{const runs=await Promise.all(others.map(lane=>request<JobView[]>(connection,`/jobs?provider=${lane}`).catch(()=>[] as JobView[])));if(active)setOtherJobs(old=>shareSnapshot(old,runs.flat()));},5000);
-    return()=>{active=false;stopSessions();stopJobs();};
+    const stop=startVisiblePoll(async()=>{
+      const epoch=libraryEpoch.current;
+      const results=await Promise.allSettled(chatLanes.map(async lane=>{const list=await request<Session[]>(connection,`/sessions?provider=${lane}`);return {lane,list};}));
+      if(!active||epoch!==libraryEpoch.current)return;
+      let firstErr='';
+      setSessionsByLane(old=>{
+        let changed=false;const next={...old};
+        for(const result of results){
+          if(result.status==='fulfilled'){
+            const {lane,list}=result.value;
+            const tagged=list.map(item=>({...item,provider:lane}));
+            const shared=shareSnapshot(old[lane],tagged);
+            if(shared!==old[lane]){next[lane]=shared;changed=true;}
+            writeChatCache('desktop-local',lane,'sessions',list);
+          }else if(!firstErr&&!(result.reason as {code?:string})?.code?.startsWith('host_')){
+            firstErr=(result.reason as Error).message||'';
+          }
+        }
+        return changed?next:old;
+      });
+      setError(firstErr);
+      setLoading(false);
+    },10000);
+    return()=>{active=false;stop();};
+  },[state.online,revision]);
+  useEffect(()=>{if(!state.online)return;let active=true;const stop=startVisiblePoll(async()=>{try{const folders=await request<string[]>(connection,'/projects');if(active){setProjects(old=>shareSnapshot(old,folders));writeChatCache('desktop-local','all','projects',folders);}}catch{/* Session project folders remain available. */}},60000);return()=>{active=false;stop();};},[state.online,revision]);
+  // Keep run states across every provider fresh without blanking them when switching chats.
+  useEffect(()=>{if(!state.online)return;let active=true;
+    const stop=startVisiblePoll(async()=>{
+      const epoch=libraryEpoch.current;
+      const results=await Promise.allSettled(chatLanes.map(async lane=>{const runs=await request<JobView[]>(connection,`/jobs?provider=${lane}`);return {lane,runs};}));
+      if(!active||epoch!==libraryEpoch.current)return;
+      const now=Date.now();
+      setJobsByLane(old=>{
+        let changed=false;const next={...old};
+        for(const result of results){
+          if(result.status==='fulfilled'){
+            const {lane,runs}=result.value;
+            jobsFetchedAt.current[lane]=now;
+            const shared=shareSnapshot(old[lane],runs);
+            if(shared!==old[lane]){next[lane]=shared;changed=true;}
+          }
+        }
+        return changed?next:old;
+      });
+    },5000);
+    return()=>{active=false;stop();};
+  },[state.online,revision]);
+  useEffect(()=>{if(!state.online)return;let active=true;
+    const stop=startVisiblePoll(async()=>{
+      if(Date.now()-jobsFetchedAt.current[provider]<900)return;
+      const epoch=libraryEpoch.current;
+      try{
+        const runs=await request<JobView[]>(connection,`/jobs?provider=${provider}`);
+        if(!active||epoch!==libraryEpoch.current)return;
+        jobsFetchedAt.current[provider]=Date.now();
+        setJobsByLane(old=>{const shared=shareSnapshot(old[provider],runs);return shared===old[provider]?old:{...old,[provider]:shared};});
+      }catch{/* Keep the last known run state during a transient disconnect. */}
+    },1200);
+    return()=>{active=false;stop();};
   },[state.online,provider,revision]);
   // Custom providers share the Claude workspace; each lists only its own chats, the PC's Claude sign-in lists the rest.
   const customAccount=useCustomAccount(),account=provider==='claude'?customAccount:'';
@@ -174,13 +228,10 @@ export function DesktopApp(){
     const removed=new Set(ids);
     const cached=readChatCache<Session[]>('desktop-local',lane,'sessions');
     if(cached)writeChatCache('desktop-local',lane,'sessions',cached.filter(s=>!removed.has(s.sessionId)));
-    if(currentLane.current!==lane){setOtherSessions(old=>old.filter(s=>!removed.has(s.sessionId)));setOtherJobs(old=>old.filter(j=>!j.sessionId||!removed.has(j.sessionId)));setSelected(old=>old&&removed.has(old.sessionId)?null:old);}
-    else{
-      setSessions(old=>old.filter(s=>!removed.has(s.sessionId)));
-      setJobs(old=>old.filter(j=>!j.sessionId||!removed.has(j.sessionId)));
-      setSelected(old=>old&&removed.has(old.sessionId)?null:old);
-      setRevision(value=>value+1);
-    }
+    setSessionsByLane(old=>({...old,[lane]:old[lane].filter(s=>!removed.has(s.sessionId))}));
+    setJobsByLane(old=>({...old,[lane]:old[lane].filter(j=>!j.sessionId||!removed.has(j.sessionId))}));
+    setSelected(old=>old&&removed.has(old.sessionId)?null:old);
+    if(forgetTranscripts)setRevision(value=>value+1);
   }
   useEffect(()=>{
     let live=true;
@@ -188,34 +239,65 @@ export function DesktopApp(){
     async function removed(event:Event){
       const detail=(event as CustomEvent<RemovedTranscripts>).detail;
       if(!detail||detail.url!==connection.url||detail.hostScope!==await hostScope||!live)return;
-      if(detail.provider===provider){removeChats(detail.ids,false);return;}
-      const ids=new Set(detail.ids),old=readChatCache<Session[]>('desktop-local',detail.provider,'sessions');
-      if(old)writeChatCache('desktop-local',detail.provider,'sessions',old.filter(s=>!ids.has(s.sessionId)));
+      const lane=detail.provider as Provider;
+      if(chatLanes.includes(lane))removeChats(detail.ids,false,lane);
     }
     window.addEventListener('pocket-chat-transcripts-removed',removed);
     return()=>{live=false;window.removeEventListener('pocket-chat-transcripts-removed',removed);};
-  },[provider]);
+  },[]);
   const previousAccount=useRef(account);useEffect(()=>{const accountChanged=previousAccount.current!==account;previousAccount.current=account;
     // Restoring an account must not eject a selected plan chat. Keep its task
     // account as the source of truth if the saved provider choice changes late.
     if(selected?.scheduled){if(selected.provider==='claude'&&account!==(selected.account||''))setCustomAccount(selected.account||'');return;}
     if(!accountChanged)return;if(!selected?.account&&!account||selected?.account===account)return;if(creating&&!selected)return;setSelected(null);setCreating(false);if(boardChat?.context&&!boardChat.taskRun)void openBoardChat(laneTarget(boardChat));},[account,selected]);
   const [planRuns,setPlanRuns]=useState<{sessions:Set<string>;jobs:Set<string>}>(()=>({sessions:new Set(),jobs:new Set()}));
-  const latestJobs=useMemo(()=>{const map=new Map<string,JobView>();for(const job of [...jobs].sort((a,b)=>b.startedAt-a.startedAt))if(job.sessionId&&!map.has(job.sessionId))map.set(job.sessionId,job);return map;},[jobs]);
-  const chatSessionsAll=useMemo(()=>{const map=new Map(sessions.map(item=>[item.sessionId,item]));for(const job of latestJobs.values())if(!job.taskChat&&!planRuns.jobs.has(job.id)&&job.sessionId&&!map.has(job.sessionId))map.set(job.sessionId,{sessionId:job.sessionId,cwd:job.cwd,summary:name(job.cwd),lastModified:job.startedAt,...(job.account?{account:job.account}:{})});return [...map.values()].sort((a,b)=>Number(latestJobs.get(b.sessionId)?.status==='running')-Number(latestJobs.get(a.sessionId)?.status==='running')||b.lastModified-a.lastModified);},[sessions,latestJobs,planRuns]);
-  const allFolders=useMemo(()=>Array.from(new Set([...projects,...sessions.map(item=>item.cwd||'').filter(Boolean)])).sort(),[projects,sessions]);
+  const allJobs=useMemo(()=>chatLanes.flatMap(lane=>jobsByLane[lane]),[jobsByLane]);
+  const listJobs=useMemo(()=>{const map=new Map<string,JobView>();for(const job of [...allJobs].sort((a,b)=>b.startedAt-a.startedAt))if(job.sessionId&&!map.has(job.sessionId))map.set(job.sessionId,job);return map;},[allJobs]);
+  const allFolders=useMemo(()=>Array.from(new Set([...projects,...chatLanes.flatMap(lane=>sessionsByLane[lane].map(item=>item.cwd||'').filter(Boolean))])).sort(),[projects,sessionsByLane]);
   const folders=attachedProjects;
   useEffect(()=>{if(!state.online)return;let alive=true;const load=async()=>{await request<string[]>(connection,'/chat-library/projects').then(data=>{if(alive)setAttachedProjects(data);}).catch(()=>{});};const stop=startVisiblePoll(load,60000);window.addEventListener('pocket-chat-project-added',load);return()=>{alive=false;stop();window.removeEventListener('pocket-chat-project-added',load);};},[state.online,revision]);
   // The Project page follows the chat filter, then the open chat, so both views stay on one folder.
   const projectRoot=project||selected?.cwd||allFolders[0]||'';
   const laneOf=(session:Session):Provider=>session.provider==='codex'||session.provider==='copilot'||session.provider==='gemini'||session.provider==='claude'?session.provider:provider;
-  const listJobs=useMemo(()=>{const map=new Map(latestJobs);for(const job of [...otherJobs].sort((a,b)=>b.startedAt-a.startedAt))if(job.sessionId&&!map.has(job.sessionId))map.set(job.sessionId,job);return map;},[latestJobs,otherJobs]);
   // Every provider's chats in one list, running ones first, then the most recent.
   const visible=useMemo(()=>{// A plan run's chat belongs to its task in the rail, also when the host lists it (an older host) or its job runs.
-    const planned=new Set(planRuns.sessions);for(const job of [...jobs,...otherJobs])if(job.sessionId&&planRuns.jobs.has(job.id))planned.add(job.sessionId);
-    const own=new Map(chatSessionsAll.filter(item=>!planned.has(item.sessionId)).map(item=>[item.sessionId,{...item,provider} as Session]));
-    const seen=new Set(own.keys());
-    return [...own.values(),...otherSessions.filter(item=>!planned.has(item.sessionId)&&!seen.has(item.sessionId)&&!!seen.add(item.sessionId))].sort((a,b)=>Number(listJobs.get(b.sessionId)?.status==='running')-Number(listJobs.get(a.sessionId)?.status==='running')||b.lastModified-a.lastModified);},[chatSessionsAll,otherSessions,listJobs,provider,planRuns,jobs,otherJobs]);
+    const planned=new Set(planRuns.sessions);for(const job of allJobs)if(job.sessionId&&planRuns.jobs.has(job.id))planned.add(job.sessionId);
+    const byId=new Map<string,Session>();
+    for(const lane of chatLanes){
+      for(const item of sessionsByLane[lane]){
+        if(planned.has(item.sessionId)||byId.has(item.sessionId))continue;
+        byId.set(item.sessionId,item.provider===lane?item:{...item,provider:lane});
+      }
+    }
+    for(const job of listJobs.values()){
+      if(job.taskChat||planRuns.jobs.has(job.id)||!job.sessionId||planned.has(job.sessionId)||byId.has(job.sessionId))continue;
+      const lane=(job.provider==='codex'||job.provider==='copilot'||job.provider==='gemini'||job.provider==='claude'?job.provider:provider) as Provider;
+      byId.set(job.sessionId,{sessionId:job.sessionId,provider:lane,cwd:job.cwd,summary:name(job.cwd),lastModified:job.startedAt,...(job.account?{account:job.account}:{})});
+    }
+    return [...byId.values()].sort((a,b)=>Number(listJobs.get(b.sessionId)?.status==='running')-Number(listJobs.get(a.sessionId)?.status==='running')||b.lastModified-a.lastModified);
+  },[sessionsByLane,allJobs,listJobs,planRuns,provider]);
+  // Hydrate recent chats from local IndexedDB into RAM immediately (works even before local providers finish booting).
+  const hydratedSessions=useRef(new Set<string>());
+  useEffect(()=>{
+    const reset=()=>hydratedSessions.current.clear();
+    window.addEventListener('pocket-chat-cache-cleared',reset);
+    return()=>window.removeEventListener('pocket-chat-cache-cleared',reset);
+  },[]);
+  useEffect(()=>{
+    const pending=visible.slice(0,16).filter(item=>{
+      const key=`${item.provider||provider}:${item.account||''}:${item.sessionId}`;
+      if(hydratedSessions.current.has(key))return false;
+      hydratedSessions.current.add(key);
+      return true;
+    });
+    if(!pending.length)return;
+    return hydrateRecentChats(connection,DESKTOP_CACHE_SCOPE,pending,provider,pending.length);
+  },[visible,provider]);
+  const prewarmKey=visible.slice(0,8).map(s=>`${s.provider||provider}:${s.account||''}:${s.sessionId}:${s.lastModified}`).join('|');
+  useEffect(()=>{
+    if(!state.online||!visible.length)return;
+    return prewarmRecentChats(connection,DESKTOP_CACHE_SCOPE,visible,provider,true,8);
+  },[state.online,prewarmKey]);
   async function action(command:string,args:Record<string,unknown>={}){setError('');try{const next=await desktopCall<DesktopState>(command,args);if(next)setState(next);}catch(e){setError((e as Error).message);}}
   const laneTarget=(target:BoardChat):BoardChat=>({...target,conversation:undefined,resumeJobId:undefined,note:{...target.note,chat:undefined}});
   async function openBoardChat(target:BoardChat,prepared=false){
@@ -235,12 +317,13 @@ export function DesktopApp(){
   function chooseProvider(value:Provider){if(value===provider)return;keepChat.current=true;setProject(projectRoot);setProvider(value);}
   // A board discussion opened from the chat list returns to its board with the chat beside it; if the board is gone it stays a plain chat.
   async function openDiscussion(session:Session,link:BoardLink){
+    const lane=laneOf(session);
     try{
       const board=await loadLinkedBoard(connection,link);
       const target:BoardChat={root:board.root,boardId:board.id,connectionUrl:connection.url,context:{name:board.name,revision:(board as {repositoryRevision?:string}).repositoryRevision||String(board.revision)},prompt:boardChatContext(board,[]),note:{id:board.id,title:board.name,description:'',owner:'',status:'idea',priority:'normal',branch:'',x:0,y:0,dependencies:[]}};
       // The chat picked from the list becomes the board's chat, so the board and the list keep one history.
-      const prepared=await adoptBoardConversation(connection,target,provider,session.sessionId,boardConversationHost(connection),session.account||account);
-      setNotificationChat(null);setDocDraft('');setBoardChat({...prepared,note:{...prepared.note,chat:{provider:boardProvider(provider),sessionId:session.sessionId}}});setProject(board.root);setSelected(session);setCreating(false);
+      const prepared=await adoptBoardConversation(connection,target,lane,session.sessionId,boardConversationHost(connection),session.account||(lane==='claude'?account:''));
+      setNotificationChat(null);setDocDraft('');if(lane!==provider){keepChat.current=true;setProvider(lane);}setBoardChat({...prepared,note:{...prepared.note,chat:{provider:boardProvider(lane),sessionId:session.sessionId}}});setProject(board.root);setSelected(session);setCreating(false);if(lane==='claude')setCustomAccount(session.account||'');
       setNoticeTarget({board,connection,noteId:'',message:'',requestId:Date.now()});setPage('work');
     }catch{openPlainChat(session);}
   }
@@ -256,13 +339,13 @@ export function DesktopApp(){
     else if(event.key==='Tab'&&!event.altKey){event.preventDefault();shortcutActions.current.cycle(event.shiftKey?-1:1);}
     else if(event.code==='KeyO'&&!event.altKey&&!event.shiftKey){event.preventDefault();setDetailMode(detailMode()==='brief'?'detailed':'brief');}
   };document.addEventListener('keydown',key);return()=>document.removeEventListener('keydown',key);},[]);
-  const shortcuts:[string,string][]=[['Ctrl+N',label('New chat in the current project','Новый чат в текущем проекте')],['Ctrl+,',label('Open Settings','Открыть настройки')],['Ctrl+Tab',label('Next chat','Следующий чат')],['Ctrl+Shift+Tab',label('Previous chat','Предыдущий чат')],['Ctrl+O',label('Brief or detailed transcript','Кратко или подробно')],['Ctrl+/',label('Show keyboard shortcuts','Показать сочетания клавиш')],['Ctrl+A',label('Select the conversation','Выделить переписку')],['Ctrl+V',label('Paste into the message','Вставить в сообщение')],
+  const shortcuts:[string,string][]=[['Ctrl+N',label('New chat in the current project','Новый чат в текущем проекте')],['Ctrl+K',label('Search chats','Найти чат')],['Ctrl+,',label('Open Settings','Открыть настройки')],['Ctrl+Tab',label('Next chat','Следующий чат')],['Ctrl+Shift+Tab',label('Previous chat','Предыдущий чат')],['Ctrl+O',label('Brief or detailed transcript','Кратко или подробно')],['Ctrl+/',label('Show keyboard shortcuts','Показать сочетания клавиш')],['Ctrl+A',label('Select the conversation','Выделить переписку')],['Ctrl+V',label('Paste into the message','Вставить в сообщение')],
     [enterSends(composerPreferences,true)?'Enter':'Ctrl+Enter',label('Send the message (Settings → Chat)','Отправить сообщение (Настройки → Чат)')],['Shift+Enter',label('New line in the message','Новая строка в сообщении')],['↑',label('Edit the last message (empty field)','Вернуть последнее сообщение (пустое поле)')],
     ['Ctrl+Shift+D',label('Open Review','Открыть Review')],['N / P',label('Review: next or previous file','Review: следующий или предыдущий файл')],['V',label('Review: mark the file viewed','Review: отметить файл просмотренным')],['Ctrl+B',label('Review: one or two columns','Review: одна или две колонки')],['Ctrl+Shift+M',label('Access mode of the chat','Режим доступа чата')],['Ctrl+Shift+I',label('Model','Модель')],['Ctrl+Shift+E',label('Reasoning effort','Глубина рассуждений')],
     ['Esc',label('Close a panel or dialog; in a running chat, stop the agent','Закрыть панель или диалог; в работающем чате — остановить агента')]];
   const recent=visible.reduce<Session|undefined>((latest,session)=>!latest||session.lastModified>latest.lastModified?session:latest,undefined);
   const hostStarting=state.busy||state.statusCode==='starting'||state.statusCode==='preparing'||state.statusCode==='ready';
-  const localHostRecovery=!state.online&&<div className="desktop-host-recovery">
+  const recoveryBar=(compact:boolean)=>!state.online&&<div className={'desktop-host-recovery'+(compact?' desktop-host-recovery-compact':'')}>
     <p role="status">{bridgeAvailable()?(hostStatusText(state)||label('Starting the local server…','Запускаем локальный сервер…')):label('Open Pocket Code for Windows to use local chats.','Откройте Pocket Code для Windows, чтобы работать с локальными чатами.')}</p>
     {bridgeAvailable()&&!hostStarting&&state!==initial&&<button className="secondary" onClick={()=>void action('restart-host')}>{label('Start local server','Запустить локальный сервер')}</button>}
     {state.logs&&<button className="text-button" onClick={()=>void action('open-logs')}>{label('Open logs folder','Открыть папку логов')}</button>}
@@ -291,20 +374,23 @@ export function DesktopApp(){
       <div className="desktop-library" hidden={railCollapsed}>
       <DesktopChatList sessions={visible} jobs={listJobs} focusId={page==='chats'?selected?.sessionId:undefined}
         actionId={chatAction?.session.sessionId} loading={loading} online={state.online} connection={connection} provider={provider}
-        onOpen={openChat} onMenu={target=>setChatAction({...target,onDeleteFailed:(session,message)=>{setDeleteError(label('Could not delete','Не удалось удалить')+' «'+(session.customTitle||session.summary||session.sessionId)+'»: '+message);setRevision(value=>value+1);}})} onCloseMenu={()=>setChatAction(null)} onDeleted={(ids,lane)=>removeChats(ids,true,lane)}
+        onOpen={openChat}
+        onHydrate={session=>{const lane=laneOf(session);void hydrateChatFromDisk(connection,DESKTOP_CACHE_SCOPE,lane,session.sessionId,lane==='claude'?session.account||'':'');}}
+        onPrefetch={session=>{if(state.online)void prefetchChat(connection,DESKTOP_CACHE_SCOPE,session,provider,true);}}
+        onMenu={target=>setChatAction({...target,onDeleteFailed:(session,message)=>{setDeleteError(label('Could not delete','Не удалось удалить')+' «'+(session.customTitle||session.summary||session.sessionId)+'»: '+message);setRevision(value=>value+1);}})} onCloseMenu={()=>setChatAction(null)} onDeleted={(ids,lane)=>removeChats(ids,true,lane)}
         beforeChats={<ScheduledTaskList connection={connection} online={state.online} focus={page==='chats'?selected||undefined:undefined} sessions={visible} onOpenChat={openChat} onEdit={setScheduleEditor} onRuns={setPlanRuns} onDeleted={id=>setSelected(chat=>chat?.scheduledTaskId===id?null:chat)} onNew={projectRoot?()=>setScheduleEditor('new'):undefined}/>}/></div>
       {state.online&&<LocalModelCard connection={connection} online={state.online} onOpen={()=>{setSettingsInitial('providers');setSettingsNonce(value=>value+1);setPage('settings');}}/>}
       </div>
     </aside>
     <main className={'desktop-main'+(page==='work'&&boardChat?.context&&(selected||creating)?' desktop-board-chat':'')}>{state.online&&<ConnectionStatus desktop/>}{error&&<div className="desktop-error" role="alert">{error}<button className="icon-button" aria-label={label('Dismiss','Закрыть')} onClick={()=>setError('')}><X size={16}/></button></div>}{deleteError&&<div className="desktop-error" role="alert">{deleteError}<button className="icon-button" aria-label={label('Dismiss','Закрыть')} onClick={()=>setDeleteError('')}><X size={16}/></button></div>}
-    {(selected||creating||page==='tasks')&&<div className="desktop-chat-host" hidden={page!=='tasks'&&page!=='chats'&&!(page==='work'&&boardChat?.context)}>{localHostRecovery}<SharedChat key={provider+':'+account+':'+chatInstance+(boardChat?':'+boardChat.boardId+':'+boardChat.note.id:'')+(boardChat?.conversation?':'+boardChat.conversation.generation:'')+(docDraft?':draft':'')} embedded={{hostOnline:state.online,tasksPage:page==='tasks'?{initialId:taskChainId,initialRoot:linkedRoot,project:taskProject}:undefined,onTaskProject:setTaskProject,onOpenTasks:openTasks,draftStore:chatDrafts.current,taskDraft,onTaskDraftUsed:()=>setTaskDraft(undefined),onProvider:chooseProvider,onDocuments:(kind,root)=>{setDocRoot(root);setPage(kind);},onOpenSettings:section=>{setSettingsInitial(section);setSettingsNonce(value=>value+1);setPage('settings');},onTaskProvider:value=>{setTaskChainId(undefined);setProvider(value);},onTaskDraft:(root,prompt)=>{if(prompt!==undefined){setTaskDraft({root,prompt});setDocDraft('');setNotificationChat(null);setBoardChat(undefined);setProject(root);setSelected(null);setCreating(true);setPage('chats');}else{if(!selected)setCreating(true);setPage(boardChat?.context?'work':'chats');}},draft:docDraft||undefined,activity,visible:page==='chats'||(page==='work'&&!!boardChat?.context),connection,provider,session:selected||undefined,cwd:selected?.cwd||projectRoot,boardSelection,boardChat,jobId:boardChat?.resumeJobId||(selected?(notificationChat?.provider===provider&&selected.sessionId===(notificationChat.sessionId||`pending-${notificationChat.jobId}`)?notificationChat.jobId:latestJobs.get(selected.sessionId)?.id||selected.scheduledJobId):undefined),onRevealBoardSelection:target=>{setBoardReveal(target);setPage('work');},onNewBoardChat:target=>void openBoardChat(target,true),onBoard:target=>{setNoticeTarget(target);setPage('work');},onCreated:(session,run)=>{setProvider(run.provider||provider);setDocDraft('');setJobs(old=>[run,...old.filter(j=>j.id!==run.id)]);setSelected(session);setCreating(false);},onBack:()=>{setDocDraft('');setSelected(null);setCreating(false);setBoardChat(undefined);}}}/></div>}
+    {(selected||creating||page==='tasks')&&<div className="desktop-chat-host" hidden={page!=='tasks'&&page!=='chats'&&!(page==='work'&&boardChat?.context)}>{recoveryBar(true)}<SharedChat key={chatInstance+(boardChat?':'+boardChat.boardId+':'+boardChat.note.id:'')+(boardChat?.conversation?':'+boardChat.conversation.generation:'')+(docDraft?':draft':'')} embedded={{hostOnline:state.online,tasksPage:page==='tasks'?{initialId:taskChainId,initialRoot:linkedRoot,project:taskProject}:undefined,onTaskProject:setTaskProject,onOpenTasks:openTasks,draftStore:chatDrafts.current,taskDraft,onTaskDraftUsed:()=>setTaskDraft(undefined),onProvider:chooseProvider,onDocuments:(kind,root)=>{setDocRoot(root);setPage(kind);},onOpenSettings:section=>{setSettingsInitial(section);setSettingsNonce(value=>value+1);setPage('settings');},onTaskProvider:value=>{setTaskChainId(undefined);setProvider(value);},onTaskDraft:(root,prompt)=>{if(prompt!==undefined){setTaskDraft({root,prompt});setDocDraft('');setNotificationChat(null);setBoardChat(undefined);setProject(root);setSelected(null);setCreating(true);setPage('chats');}else{if(!selected)setCreating(true);setPage(boardChat?.context?'work':'chats');}},draft:docDraft||undefined,activity,visible:page==='chats'||(page==='work'&&!!boardChat?.context),connection,provider,session:selected||undefined,cwd:selected?.cwd||projectRoot,boardSelection,boardChat,jobId:boardChat?.resumeJobId||(selected?(notificationChat?.provider===provider&&selected.sessionId===(notificationChat.sessionId||`pending-${notificationChat.jobId}`)?notificationChat.jobId:listJobs.get(selected.sessionId)?.id||selected.scheduledJobId):undefined),onRevealBoardSelection:target=>{setBoardReveal(target);setPage('work');},onNewBoardChat:target=>void openBoardChat(target,true),onBoard:target=>{setNoticeTarget(target);setPage('work');},onCreated:(session,run)=>{const lane=(run.provider||provider) as Provider;if(lane!==provider){keepChat.current=true;setProvider(lane);}setDocDraft('');setJobsByLane(old=>({...old,[lane]:[run,...old[lane].filter(j=>j.id!==run.id)]}));setSelected({...session,provider:lane});setCreating(false);},onBack:()=>{setDocDraft('');setSelected(null);setCreating(false);setBoardChat(undefined);}}}/></div>}
     {page==='tasks'?null:page==='workspace'?<DesktopWorkspaces connection={connection} value={projectSpaces} roots={allFolders} addresses={state.addresses} onBoard={()=>{setLocalBoards(false);setPage('work');}}/>:page==='work'?<div className="desktop-board-section">{boardChat?.context&&(selected||creating)&&<BoardChatDivider/>}<WorkBoards revealTarget={boardReveal} onSelection={setBoardSelection} focusTarget={noticeTarget} local connection={connection} roots={allFolders} workspaces={projectSpaces} onChat={target=>void openBoardChat(target)}/></div>:page==='chats'?(selected||creating?null:<div className="desktop-empty"><MessageSquare size={36}/><h1>{label('Chats','Чаты')}</h1>
       {state.online&&(projectRoot?<button className="primary" onClick={startChat}>{label('Start a conversation','Начать разговор')}</button>:<p>{label('Add a project folder to start a chat.','Добавьте папку проекта, чтобы начать чат.')}</p>)}
-      {localHostRecovery}
+      {recoveryBar(false)}
       {recent&&<button className="secondary" aria-label={label('Resume latest chat','Продолжить последний чат')} onClick={()=>openChat(recent)}>{label('Resume latest chat','Продолжить последний чат')} · {recent.customTitle||chatTitle(recent.summary,label('Untitled chat','Без названия'))}</button>}
     </div>):(page==='rules'||page==='changelog')&&docRoot?<div className="desktop-project"><FolderDocuments connection={connection} root={docRoot} kind={page} onBack={()=>setPage('chats')} onChat={state.online?(root,prompt)=>{setNotificationChat(null);setBoardChat(undefined);setProject(root);setDocDraft(prompt);setSelected(null);setCreating(true);setPage('chats');}:undefined}/></div>:<DesktopSettings initialPage={settingsInitial} onShortcuts={()=>setShortcutsOpen(true)} roots={allFolders} key={page+':'+settingsNonce} state={state} connection={connection} appearance={appearance} action={action}/>}
     </main>
-    {chatAction&&<ChatActions key={provider+chatAction.session.sessionId+chatAction.x+chatAction.y} target={chatAction} provider={laneOf(chatAction.session)} jobId={listJobs.get(chatAction.session.sessionId)?.id} managementDisabled={!state.online} connection={connection} onClose={()=>setChatAction(null)} onChanged={(session,deleted)=>{const lane=laneOf(chatAction.session);if(deleted){removeChats([session.sessionId],false,lane);return;}if(lane!==provider){setOtherSessions(old=>{const next=old.map(s=>s.sessionId===session.sessionId?{...session,provider:lane}:s);writeChatCache('desktop-local',lane,'sessions',next.filter(s=>s.provider===lane).map(({provider:_lane,...rest})=>rest as Session));return next;});if(selected?.sessionId===session.sessionId)setSelected({...session,provider:lane});setRevision(value=>value+1);return;}setSessions(old=>{const next=old.map(s=>s.sessionId===session.sessionId?session:s);writeChatCache('desktop-local',provider,'sessions',next);return next;});if(selected?.sessionId===session.sessionId)setSelected(session);setRevision(value=>value+1);}}/>}
+    {chatAction&&<ChatActions key={provider+chatAction.session.sessionId+chatAction.x+chatAction.y} target={chatAction} provider={laneOf(chatAction.session)} jobId={listJobs.get(chatAction.session.sessionId)?.id} managementDisabled={!state.online} connection={connection} onClose={()=>setChatAction(null)} onChanged={(session,deleted)=>{const lane=laneOf(chatAction.session);if(deleted){removeChats([session.sessionId],false,lane);return;}setSessionsByLane(old=>{const next=old[lane].map(s=>s.sessionId===session.sessionId?{...session,provider:lane}:s);writeChatCache('desktop-local',lane,'sessions',next.map(({provider:_lane,...rest})=>rest as Session));return {...old,[lane]:next};});if(selected?.sessionId===session.sessionId)setSelected({...session,provider:lane});setRevision(value=>value+1);}}/>}
     {scheduleEditor&&<ScheduledTaskDialog connection={connection} task={scheduleEditor==='new'?undefined:scheduleEditor} defaultCwd={projectRoot} folders={allFolders} onClose={()=>setScheduleEditor(null)} onManage={()=>{setScheduleEditor(null);setSettingsInitial('providers');setSettingsNonce(value=>value+1);setPage('settings');}}/>}
         {shortcutsOpen&&<div className="modal-backdrop" onClick={event=>{if(event.target===event.currentTarget)setShortcutsOpen(false);}}><section ref={shortcutsSheet} className="confirm-modal desktop-shortcuts" role="dialog" aria-modal="true" aria-label={label('Keyboard shortcuts','Сочетания клавиш')}><Keyboard size={32}/><h2>{label('Keyboard shortcuts','Сочетания клавиш')}</h2><dl>{shortcuts.map(([keys,text])=><div key={keys+text}><dt><kbd>{keys}</kbd></dt><dd>{text}</dd></div>)}</dl><button className="secondary" onClick={()=>setShortcutsOpen(false)}>{label('Close','Закрыть')}</button></section></div>}
   </div>;

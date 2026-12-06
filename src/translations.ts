@@ -1689,6 +1689,7 @@ export const english: Record<string, string> = {
   'Другой адрес': 'Other address',
   'Применяется при следующем запуске локального сервера': 'Applies the next time the local server starts',
   'Доступ с телефона': 'Phone access',
+  'Чаты на этом ПК работают напрямую через установленных провайдеров и локальный кэш. Сетевой сервер и QR нужны только для синхронизации с телефоном.': 'Chats on this PC run directly through installed providers and local cache. The network server and QR code are only needed for phone synchronization.',
   'Разрешить доступ с телефона': 'Allow phone access',
   'В текущем сеансе сервера доступ с телефона ещё активен.': 'Phone access is still active for this server session.',
   'Доступ с телефона включён в настройках. Подключение с телефона пока недоступно.': 'Phone access is enabled in settings. A phone connection is currently unavailable.',

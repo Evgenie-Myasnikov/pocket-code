@@ -38,8 +38,11 @@
 /* Keep each cell readable in the available width; wide comparisons pan inside the message. */
 .markdown-table-scroll {
   max-width: 100%;
+  margin: 12px 0;
   overflow-x: auto;
   overscroll-behavior-inline: contain;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
 }
 .markdown-table-scroll:focus-visible {
   outline: 2px solid var(--ring);
@@ -48,14 +51,18 @@
 .markdown .markdown-table-scroll > table {
   display: table;
   width: 100%;
+  margin: 0;
+  border-collapse: collapse;
   overflow: visible;
 }
 .markdown-table-scroll :is(th, td) {
   min-width: 11ch;
+  padding: 7px 11px;
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.markdown-table-scroll th {background: var(--panel); color: var(--text);}
+.markdown-table-scroll th {background: var(--panel); color: var(--text); font-weight: var(--fw-semibold);}
+.markdown-table-scroll tbody tr:hover td {background: color-mix(in srgb, var(--surface) 45%, transparent);}
 .markdown-table-scroll th:not([align]) {text-align: start;}
 .reader-code{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;margin:14px 0;min-width:0;overflow:hidden;border:1px solid var(--line);border-radius:var(--ui-radius-card);background:var(--panel)}
 .code-options-trigger{grid-area:1/2;display:grid;place-items:center;align-self:start;width:32px;min-height:32px;margin:3px;border:0;border-radius:var(--radius-sm);background:transparent;color:var(--muted);font:inherit;font-size:.8em}
@@ -90,11 +97,13 @@ button.turn-changes:hover{color:var(--text);border-color:var(--accent)}
 .running-action-time{flex:none;font-variant-numeric:tabular-nums;color:var(--muted);font-size:.92em}
 .turn-complete .turn-duration,.turn-complete time{font-variant-numeric:tabular-nums}
 /* One round "latest" button replaces the two wide pills; it fades out while the person scrolls. */
-.scroll-latest{position:absolute;z-index:4;right:max(16px,var(--safe-area-inset-right,env(safe-area-inset-right)));bottom:calc(var(--chat-overlay-bottom,170px) + 12px);display:flex;align-items:center;justify-content:center;width:48px;height:48px;min-width:48px;padding:0;border:1px solid var(--line);border-radius:50%;background:var(--panel);color:var(--text);box-shadow:0 3px 14px var(--shadow-soft);transition:opacity .2s}
+.scroll-latest{position:absolute;z-index:4;right:max(16px,var(--safe-area-inset-right,env(safe-area-inset-right)));bottom:calc(var(--chat-overlay-bottom,170px) + 12px);display:flex;align-items:center;justify-content:center;width:44px;height:44px;min-width:44px;padding:0;border:1px solid var(--line);border-radius:50%;background:var(--panel);color:var(--text);box-shadow:0 4px 16px var(--shadow-soft);transition:opacity .2s,transform .15s,border-color .15s}
+.scroll-latest:hover:not(:disabled){border-color:color-mix(in srgb,var(--accent) 45%,var(--line));transform:translateY(-1px)}
 .scroll-latest[data-scrolling]:not(:focus-visible){opacity:0;pointer-events:none}
 .conversation .message:focus-visible{outline:2px solid var(--ring);outline-offset:-2px}
 .scroll-latest-count{position:absolute;top:-6px;right:-4px;min-width:18px;padding:1px 5px;border-radius:10px;background:var(--accent);color:var(--bg);font-size:calc(11px * var(--ui-scale,1));font-weight:var(--fw-semibold);line-height:1.4;font-variant-numeric:tabular-nums}
-@media(prefers-reduced-motion:reduce){.scroll-latest{transition:none}.tool-spinner{animation:none}}
+@media(pointer:coarse){.scroll-latest{width:48px;height:48px;min-width:48px}}
+@media(prefers-reduced-motion:reduce){.scroll-latest{transition:none}.scroll-latest:hover:not(:disabled){transform:none}.tool-spinner{animation:none}}
 /* Rare actions live in a menu; the title is a shortcut to the beginning of the chat. */
 .chat-header-conversation .chat-header-actions>button.chat-menu-button{min-width:48px;padding:0}
 .chat-menu{position:fixed;z-index:var(--z-chat-menu);min-width:220px;max-width:calc(100vw - 16px);padding:6px;border:1px solid var(--line);border-radius:14px;background:var(--panel);color:var(--text);box-shadow:0 12px 40px var(--shadow-color);display:flex;flex-direction:column}
@@ -113,9 +122,11 @@ button.turn-changes:hover{color:var(--text);border-color:var(--accent)}
 .chat-project-attach{display:inline-flex;align-items:center;gap:4px;font-size:inherit;max-width:200px}.chat-project-attach select{min-width:0;width:100%;border:0;background:transparent;color:inherit}
 
 /* Tool summaries stay one compact row; keyboard focus remains visible. */
-.message .tool-card.activity-row>summary{display:flex;align-items:center;gap:8px;flex-wrap:nowrap;border:0;background:transparent}
+.message .tool-card.activity-row>summary{display:flex;align-items:center;gap:8px;flex-wrap:nowrap;border:0;background:transparent;transition:color var(--dur-short)}
+.message .tool-card.activity-row>summary:hover{color:var(--text)}
 .message .tool-card.activity-row{border:0;background:transparent;box-shadow:none}
 .message .tool-card.activity-row>summary:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:6px}
+.history-page-status{display:flex;align-items:center;justify-content:center;gap:8px;width:fit-content;max-width:100%;margin:8px auto 14px;padding:4px 12px;border:1px solid color-mix(in srgb,var(--line) 75%,transparent);border-radius:999px;background:color-mix(in srgb,var(--panel) 72%,transparent);font-size:calc(12px * var(--ui-scale,1));line-height:1.4}
 
 /* Copy sits beside the code options; its icon turns into a check. */
 .code-block-tools{grid-area:1/2;display:flex;align-items:center;gap:0;align-self:start}
