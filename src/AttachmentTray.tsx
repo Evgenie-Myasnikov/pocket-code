@@ -2,9 +2,11 @@ import {useEffect,useId,useRef,useState,type MouseEvent} from 'react';
 import {FileText,Image as ImageIcon,X,LoaderCircle,RotateCw,TriangleAlert,TextCursorInput,ChevronRight} from 'lucide-react';
 import {t} from './i18n';
 import {plural} from './plural';
+import {mediaType} from '../server/chat-media';
+import {RecordingButton} from './RecordingViewer';
 import './attachment-tray.css';
 /** status is absent once the PC has the file; a pasted long text can be put back into the message. */
-export type DraftAttachment={id:string;name:string;size:number;file?:File;status?:'uploading'|'failed';error?:string;pastedText?:boolean};
+export type DraftAttachment={id:string;name:string;size:number;file?:File;status?:'uploading'|'failed';percent?:number;error?:string;pastedText?:boolean};
 export const attachmentReady=(a:DraftAttachment)=>!a.status;
 type CardAction=(event:MouseEvent<HTMLButtonElement>)=>void;
 function AttachmentCard({attachment:a,disabled,onRemove,onRetry,onInsertText}:{attachment:DraftAttachment;disabled:boolean;onRemove:CardAction;onRetry?:CardAction;onInsertText?:CardAction}){
@@ -16,9 +18,10 @@ function AttachmentCard({attachment:a,disabled,onRemove,onRetry,onInsertText}:{a
   },[a.file,isImage]);
   const image=!!preview&&!failed&&!a.status,extension=a.name.includes('.')?a.name.split('.').pop()!.slice(0,12).toUpperCase():'FILE';
   const size=a.size<1024?a.size+' B':a.size<1024*1024?(a.size/1024).toFixed(1)+' KB':(a.size/1024/1024).toFixed(1)+' MB';
-  const state=a.status==='uploading'?t('Загружается…'):a.status==='failed'?t('Не загружен'):`${extension} · ${size}`;
+  const state=a.status==='uploading'?t('Загружается…')+(a.percent?' '+a.percent+'%':''):a.status==='failed'?t('Не загружен'):`${extension} · ${size}`;
+  const recording=a.file&&mediaType(a.name)&&!a.status;
   return <div className={'draft-attachment'+(image?' draft-attachment-image':'')} data-status={a.status} title={a.error?`${a.name}: ${t(a.error)}`:a.name}>
-    {image?<img src={preview} alt={a.name} onError={()=>setFailed(true)}/>:<><span className="draft-attachment-icon" aria-hidden="true">{a.status==='uploading'?<LoaderCircle size={24} className="composer-uploading"/>:a.status==='failed'?<TriangleAlert size={24}/>:isImage?<ImageIcon size={24}/>:<FileText size={24}/>}</span><span className="draft-attachment-info"><strong>{a.pastedText?t('Вставленный текст'):a.name}</strong><small role={a.status==='failed'?'alert':undefined}>{state}</small>
+    {image?<img src={preview} alt={a.name} onError={()=>setFailed(true)}/>:<>{recording?<RecordingButton draft title={a.name} file={a.file}/>:<span className="draft-attachment-icon" aria-hidden="true">{a.status==='uploading'?<LoaderCircle size={24} className="composer-uploading"/>:a.status==='failed'?<TriangleAlert size={24}/>:isImage?<ImageIcon size={24}/>:<FileText size={24}/>}</span>}<span className="draft-attachment-info"><strong>{a.pastedText?t('Вставленный текст'):a.name}</strong><small role={a.status==='failed'?'alert':undefined}>{state}</small>
       {a.status==='failed'&&onRetry&&<button type="button" className="text-button attachment-action" disabled={disabled} onClick={onRetry}><RotateCw size={14} aria-hidden="true"/>{t('Повторить')}</button>}
       {!a.status&&a.pastedText&&onInsertText&&<button type="button" className="text-button attachment-action" disabled={disabled} onClick={onInsertText}><TextCursorInput size={14} aria-hidden="true"/>{t('Вставить текстом')}</button>}
     </span></>}

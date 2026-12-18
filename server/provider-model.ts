@@ -11,6 +11,8 @@ export type ProviderModel = {
   isDefault?: boolean;
   reasoningEfforts?: string[];
   defaultReasoningEffort?: string;
+  inputModalities?: string[];
+  serviceTiers?: {id:string;name:string;description:string}[];
 };
 export const claudeFallbackModels: ProviderModel[] = [
   {id: 'sonnet', name: 'Sonnet', isDefault: true},

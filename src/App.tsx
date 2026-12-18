@@ -83,6 +83,8 @@ import {useChatErasures} from './use-chat-erasures';
 
 
 import {attachmentReady,type DraftAttachment} from './AttachmentTray';
+import {mediaType} from '../server/chat-media';
+import {downloadRecording,uploadRecording} from './media-transfer';
 import { Review, Subagents, ChatOutputs, DocumentLibrary } from './lazy-panels';
 import type {ActivityFeed} from './ActivityList';
 import {useActivity} from './useActivity';
@@ -132,7 +134,7 @@ const defaultProviders=():ProviderInfo[]=>[{id:'claude',name:'Claude',available:
 const taskProviders:readonly WorkspaceProvider[]=['claude','codex','copilot'];
 type Attachment = DraftAttachment;
 export type ChatDraft = {text: string;attachments: Attachment[];};
-type RejectedDraft = ChatDraft & {restored: boolean;};
+type RejectedDraft = ChatDraft & {restored:boolean; inputUnavailable?:boolean};
 /** A message the host refused because the turn was ending; it is sent as it was written, never the current draft. */
 type PendingSend = {jobId: string;key: string;text: string;attachments: Attachment[];boardSelection?:BoardSelection|null;
   /** Written while the chat was still opening; it leaves as soon as the chat is ready, as a follow-up when a turn is running. */
@@ -255,6 +257,11 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
   const modelKey=job?.sessionId||selected?.sessionId||`new:${cwd}`,model=embedded?.pointChat?.model??modelChoices[modelKey]??lastModel;
   const setModel=(value:string)=>{setModelChoices(old=>({...old,[modelKey]:value}));setLastModel(value);};
   const codexEffort=useCodexEffort(provider==='codex'?providerInfo?.models:undefined,model);
+  const codexModel=provider==='codex'?providerInfo?.models?.find(item=>item.id===codexEffort.modelId):undefined;
+  const [speed,setSpeed]=useStateForWorkspace<{key:string;id:string}|null>(null);
+  const speedKey=JSON.stringify([modelKey,codexModel?.id]);
+  const serviceTier=speed?.key===speedKey&&codexModel?.serviceTiers?.some(tier=>tier.id===speed.id)?speed.id:undefined;
+  useEffect(()=>{setSpeed(null);},[speedKey,provider]);
   const claudeAccess=useClaudeAccess();
   const [codexAccess,setCodexAccess]=useStateForWorkspace(id=>preferences(id).codexAccess);
   const [error, setError] = useStateForWorkspace(''),[networkError, setNetworkError] = useStateForWorkspace(''),[busy, setBusy] = useStateForWorkspace(false),[loading, setLoading] = useStateForWorkspace(false);
@@ -436,7 +443,14 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
   ...offlineQueue.filter(item=>item.key===currentDraftKey()).map(item=>({id:item.id,text:item.text,attachments:item.attachments.length,caption:embedded?t('Отправится, когда локальный сервер будет доступен'):t('Отправится, когда ПК будет на связи'),
     onEdit:()=>{setOfflineQueue(old=>old.filter(other=>other.id!==item.id));mergeDraft(item.key,item.text,item.attachments);},onRemove:()=>setOfflineQueue(old=>old.filter(other=>other.id!==item.id)),removeLabel:t('Не отправлять')}))];
   /** Up in an empty field brings back the last message the person wrote. */
-  const recallLast=()=>{for(const message of [...outputMessages].reverse()){if(message.role!=='user')continue;const text=message.blocks.filter(block=>block.type==='text').map(block=>block.text||'').join('\n').trim();if(text&&!text.startsWith('<task-notification'))return text;}return undefined;};
+  const recallLast=()=>{
+    if(visibleOutgoing?.text.trim())return visibleOutgoing.text;
+    for(const message of [...outputMessages].reverse()){
+      if(message.role!=='user')continue;
+      const text=message.blocks.filter(block=>block.type==='text').map(block=>block.text||'').join('\n').trim();
+      if(text&&!text.startsWith('<task-notification'))return text;
+    }
+  };
   // While the run status is unknown, Esc retries the connection like the Stop button instead of sending a stop the PC cannot receive.
   const keyActions=useRef({stop:()=>{}});keyActions.current={stop:()=>{if(runUnknown)retryNow();else void stopRun();}};
   useEffect(()=>{
@@ -622,7 +636,8 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
       const submitted=submissions.current!.get(completed.id);
       if(!submitted)continue;
       submissions.current!.delete(completed.id);
-      if(completed.errorCode!=='codex_thread_busy')continue;
+      const inputUnavailable=completed.errorCode==='codex_input_unavailable';
+      if(!inputUnavailable&&completed.errorCode!=='codex_thread_busy')continue;
       const key=completed.sessionId||submitted.key, visible=key===currentDraftKey();
       const existing=visible?{text:draft,attachments}:drafts.current!.get(key);
       const restored=!existing?.text && !existing?.attachments.length;
@@ -630,7 +645,7 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
         drafts.current!.set(key,submitted);
         if(visible){setDraft(submitted.text);setAttachments(submitted.attachments);}
       }
-      setRejectedDrafts(old=>({...old,[key]:{text:submitted.text,attachments:submitted.attachments,restored}}));
+      if(!inputUnavailable||!restored)setRejectedDrafts(old=>({...old,[key]:{text:submitted.text,attachments:submitted.attachments,restored,inputUnavailable}}));
     }
   },[provider,job,jobs]);
   function addRejectedDraft() {
@@ -638,7 +653,12 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
     const combined=[...attachments,...rejectedDraft.attachments.filter(item=>!attachments.some(old=>old.id===item.id))];
     if(combined.length>10){setError(t("Можно прикрепить до 10 файлов"));return;}
     setDraft([draft,rejectedDraft.text].filter(Boolean).join('\n\n'));setAttachments(combined);
-    setRejectedDrafts(old=>({...old,[currentDraftKey()]:{...rejectedDraft,restored:true}}));
+    setRejectedDrafts(old=>{
+      const next={...old},key=currentDraftKey();
+      if(rejectedDraft.inputUnavailable)delete next[key];
+      else next[key]={...rejectedDraft,restored:true};
+      return next;
+    });
   }
   useEffect(()=>{if(embedded?.taskDrawer||!connection?.deviceId)return;const beat=()=>request(connection,'/devices/heartbeat',{}).then(()=>setLastContact(Date.now())).catch(()=>{});const stopBeat=startVisiblePoll(beat,15000,true,document,hostGate(connection.url));const revoked=(event:Event)=>{if((event as CustomEvent).detail===connection.deviceId)void disconnect('revoked');};window.addEventListener('pocket-device-revoked',revoked);return()=>{stopBeat();window.removeEventListener('pocket-device-revoked',revoked);};},[connection]);
   // Another known route (Wi-Fi, Tailscale, tunnel) can replace an unreachable one without a new QR.
@@ -1083,12 +1103,15 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
   },[job?.sessionId,selected?.sessionId,boardChat,connection,provider,demo,linkAttempt]);
   // The PC window shows files a turn made or changed as tabs of one side panel beside the chat (after the Strata preview sidebar).
   const docked=Boolean(embedded?.onProvider&&!embedded.taskDrawer);
-  const [sideExpanded,setSideExpanded]=useState(false),[previews,setPreviews]=useState<{id:string;root:string;path:string;change?:FileChange}[]>([]),[preview,setPreview]=useState(''),[previewRevision,setPreviewRevision]=useState(0);
+  const [sideExpanded,setSideExpanded]=useState(false),[previews,setPreviews]=useState<{id:string;root:string;path:string;change?:FileChange;launch?:boolean}[]>([]),[preview,setPreview]=useState(''),[previewRevision,setPreviewRevision]=useState(0);
   useEffect(()=>{setPreviews([]);setPreview('');setSideExpanded(false);},[parentChatId,provider]);
   const sideTab=preview&&previews.some(item=>item.id===preview)?preview:null;
   const sideTabs:SidePanelTab[]=previews.map(item=>({id:item.id,kind:'file' as const,label:item.path.split(/[\\/]/).pop()||item.path,title:item.path}));
   function closeSide(){setPreview('');setSideExpanded(false);}
-  const openPreview=useCallback((root:string,path:string,change?:FileChange)=>{const id='file:'+path.toLowerCase();setPreviews(old=>old.some(item=>item.id===id)?old.map(item=>item.id===id&&change?{...item,change}:item):[...old,{id,root,path,change}].slice(-12));setPreview(id);},[]);
+  const openPreview=useCallback((root:string,path:string,change?:FileChange,launch=false)=>{
+    const id=(launch?'preview:':'file:')+path.toLowerCase();
+    setPreviews(old=>old.some(item=>item.id===id)?old.map(item=>item.id===id&&change?{...item,change}:item):[...old,{id,root,path,change,launch}].slice(-12));setPreview(id);
+  },[]);
   function closePreview(id:string){const rest=previews.filter(item=>item.id!==id);setPreviews(rest);if(preview===id){setPreview(rest.at(-1)?.id||'');if(!rest.length)setSideExpanded(false);}}
   const activePreview=previews.find(item=>item.id===sideTab);
   // The header offers Rules and Changelog only for a folder that has them.
@@ -1191,6 +1214,12 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
     for(const block of userAttachmentBlocks(target.message.blocks)){
       if(block.type==='text')continue;
       let name='',base64='';
+      if(block.attachmentPath&&mediaType(block.attachmentPath)){
+        const file=await downloadRecording(connection!,cwd,block.attachmentPath);
+        if(epoch!==navigation.current)return false;
+        files.push(await uploadRecording(connection!,cwd,file));
+        continue;
+      }
       if(block.attachmentPath){const artifact=await api<{name:string;data?:string;text?:string}>(`/message-attachment?cwd=${encodeURIComponent(cwd)}&path=${encodeURIComponent(block.attachmentPath)}`);name=artifact.name;base64=artifact.data||await fileBase64(new File([artifact.text??''],name));}
       else if(block.source?.data||block.data){const mime=block.source?.media_type||block.mimeType||'application/octet-stream';name='attachment.'+(mime==='image/jpeg'?'jpg':mime.split('/')[1]||'bin');base64=block.source?.data||block.data!;}
       else throw Error(language==='ru'?'Вложение недоступно. Создайте новый чат и прикрепите файл повторно.':'Attachment unavailable. Start a new chat and reattach it.');
@@ -1318,7 +1347,7 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
       if(!visible)return;
       setOutgoing(null);
       if(accepted)return;
-      const restoreText=(current:string)=>[text,current].filter(Boolean).join('\n\n');
+      const restoreText=(current:string)=>current===text?text:[text,current].filter(Boolean).join('\n\n');
       const restoreFiles=(current:Attachment[])=>[...submittedFiles,...current.filter(item=>!submittedFiles.some(sent=>sent.id===item.id))];
       if(draftLocation.current===key){
         setDraft(restoreText);
@@ -1371,11 +1400,12 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
       }catch(e){setError((e as Error).message);finishSubmission();sending.current=false;setBusy(false);return;}
       if(epoch!==navigation.current){finishSubmission();sending.current=false;setBusy(false);return;}
     }
-    const data = {...launchOptions(),sessionId,...(taskRun&&!payload?.branch?{taskRunId:taskRun.id}:{}),text,attachments:ids,takeoverConfirmed:true};
+    const data = {...launchOptions(),sessionId,...(serviceTier?{serviceTier}:{}),...(taskRun&&!payload?.branch?{taskRunId:taskRun.id}:{}),text,attachments:ids,takeoverConfirmed:true};
     const signature = JSON.stringify(data);
     const id = retry.current?.signature === signature ? retry.current.id : crypto.randomUUID();retry.current = { signature, id };
     try {
       const next = await api<JobView>('/jobs', { ...data, id });
+      if(serviceTier)setSpeed(null);
       accepted=true;
       if(!sessionId)embedded?.pointChat?.onAccepted(next,text.slice(0,200));
       if (epoch !== navigation.current) return;
@@ -1396,11 +1426,22 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
   }
   // Uploads run one after another; files added meanwhile (paste, drop, picker) wait in line with their own card.
   const uploadQueue=useRefForWorkspace<Promise<void>>(Promise.resolve());
+  const activeUploads=useRefForWorkspace(new Map<string,AbortController>());
   const boardImageLoads=useRefForWorkspace(new Map<string,()=>Promise<File>>());
   function enqueueUpload(item:Attachment,root:string,load?:()=>Promise<File>){
+    const controller=new AbortController();
+    activeUploads.current.set(item.id,controller);
     uploadQueue.current=uploadQueue.current.then(async()=>{
-      try{const file=load?await load():item.file!;const uploaded=await api<Attachment>('/uploads',{cwd:root,name:file.name,base64:await fileBase64(file)});boardImageLoads.current.delete(item.id);patchAttachment(item.id,()=>({...uploaded,file,...(item.pastedText?{pastedText:true}:{})}));}
-      catch(e){patchAttachment(item.id,old=>({...old,status:'failed',error:(e as Error).message}));}
+      try{
+        if(controller.signal.aborted)return;
+        const file=load?await load():item.file!;
+        const uploaded=mediaType(file.name)
+          ?await uploadRecording(connection!,root,file,percent=>patchAttachment(item.id,old=>({...old,percent})),controller.signal)
+          :await api<Attachment>('/uploads',{cwd:root,name:file.name,base64:await fileBase64(file)});
+        boardImageLoads.current.delete(item.id);
+        patchAttachment(item.id,()=>({...uploaded,file,...(item.pastedText?{pastedText:true}:{})}));
+      }catch(e){patchAttachment(item.id,old=>({...old,status:'failed',percent:undefined,error:(e as Error).message}));}
+      finally{activeUploads.current.delete(item.id);}
     });
   }
   function upload(files: File[], options?: {pastedText?:boolean}) {
@@ -1494,7 +1535,7 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
       {!docked&&agentPanel && connection && parentChatId && provider!=='gemini' && <Subagents key={`${provider}-${parentChatId}`} connection={connection} provider={provider} parentId={parentChatId} initialAgent={agentPanel.initial} initialAgentId={agentPanel.initial?.id} onClose={()=>setAgentPanel(null)}/>}
       {!docked&&outputsOpen && connection && <ChatOutputs provider={provider} sessionId={parentChatId||undefined} key={`${provider}:${parentChatId||cwd}`} connection={connection} cwd={cwd} messages={outputMessages} onClose={()=>setOutputsOpen(false)} hasMore={hasOlder!==null} loadingMore={loadingOlder} onLoadMore={()=>void extendHistory('older')} />}
       {docked&&activePreview&&connection&&embedded?.visible!==false&&<ChatSidePanel tabs={sideTabs} active={activePreview.id} expanded={sideExpanded} onSelect={setPreview} onExpand={()=>setSideExpanded(value=>!value)} onClose={closeSide} onCloseTab={closePreview} onRefresh={()=>setPreviewRevision(value=>value+1)}>
-        <FileWithChanges key={activePreview.id} change={activePreview.change}><FilePreview docked connection={connection} root={activePreview.root} path={activePreview.path} scoped revision={previewRevision} onClose={()=>closePreview(activePreview.id)}/></FileWithChanges>
+        <FileWithChanges key={activePreview.id} change={activePreview.change}><FilePreview docked launch={activePreview.launch} connection={connection} root={activePreview.root} path={activePreview.path} scoped revision={previewRevision} onClose={()=>closePreview(activePreview.id)}/></FileWithChanges>
       </ChatSidePanel>}
       <ChatOverlay edge="top" enabled={chatSurface}>{chatSurface?<>
         <ChatHeader model={docked&&!boardChat?.context?(liveConnection?<HeaderModelMenu connection={liveConnection} provider={provider} onProvider={embedded?.onProvider&&!selected&&!job&&!taskRun?embedded.onProvider:undefined} models={(account?customModels.models:provider==='claude'?claudeCatalog.models:providerInfo?.models)||[]} model={account?customModels.model:model} onModel={account?customModels.setModel:setModel} onManage={()=>embedded?.onOpenSettings?.('providers')} disabled={busy||running||uploading||Boolean(selected?.readOnly)}/>:<span className="header-model-chip header-model-chip-offline" aria-label={engineName}><ProviderMark provider={provider}/><span>{engineName}</span></span>):undefined} panel={docked?{open:Boolean(sideTab),available:previews.length>0,toggle:()=>{if(sideTab)closeSide();else if(previews.length)setPreview(previews.at(-1)!.id);}}:undefined} docs={headerDocs} actionsHost={embedded?.taskDrawer} board={chatBoard?{title:chatBoard.title,disabled:!liveConnection||demo,open:()=>void openChatBoard(chatBoard)}:undefined} hideContext hideBack={Boolean(embedded)} backLabel={!embedded&&boardChat?.context?(language==='ru'?'К доске':'Back to board'):undefined} contextMenuOnly={Boolean(embedded&&boardChat?.context)} close={embedded&&boardChat?.context?{label:language==='ru'?'Закрыть чат доски':'Close board chat',open:()=>embedded.onBack()}:undefined} newBoardChat={boardChat?.conversation?{disabled:busy||uploading,open:()=>void launchBoardChat(boardChat,true)}:undefined} title={selected?.customTitle||(boardChat?.context?boardChat.note.title:chatTitle(selected?.summary||(!job&&taskRun?.title)||undefined,t('Новый разговор')))} project={basename(taskRun?.projectPath||selected?.cwd||cwd)} provider={engineName} branch={selected?.gitBranch}
@@ -1578,7 +1619,14 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
           {!readingMode&&<OutboxShelf items={outbox} busy={busy}/>}
           {/* Only lost contact needs a notice here; action details stay in the transcript. */}
           {running&&job&&runUnknown&&!job.approvals.length&&!readingMode&&<RunningAction job={job} stopping={stopping} stopHint={Boolean(embedded)&&!runUnknown} lostAt={runUnknown?runLost??jobContact.current.at:undefined}/>}{!error&&liveConnection&&!demo&&!readingMode&&!job?.approvals.length&&provider!=='gemini'&&<LimitAlert provider={provider} onOpen={embedded?(embedded.onOpenSettings?()=>embedded.onOpenSettings!('providers'):undefined):()=>{setSettingsPage('usage');setTab('settings');setMobileChat(true);}}/>}{error &&<div className="error-banner" role="alert">{t(error)}{t(error)===t(budgetRangeMessage)&&(!embedded?<button className="text-button" onClick={()=>{setError('');setSettingsSubpage('access');setSettingsPage('workspace');setTab('settings');setMobileChat(true);}}>{t('Открыть настройки бюджета')}</button>:embedded.onOpenSettings?<button className="text-button" onClick={()=>{setError('');embedded.onOpenSettings!('providers');}}>{t('Открыть настройки бюджета')}</button>:null)}<button aria-label={t("Закрыть ошибку")} className="icon-button" onClick={() => setError('')}><X size={14} /></button></div>}
-          {(rejectedDraft || job?.errorCode==='codex_thread_busy') && <div className="error-banner" role="alert"><p>{t(codexBusyMessage)}</p>{rejectedDraft && <><p>{rejectedDraft.restored?t("Сообщение и вложения возвращены в черновик. Нажмите «Отправить», когда чат освободится на ПК."):t("Новый черновик сохранён. Неотправленное сообщение и вложения можно добавить к нему.")}</p>{!rejectedDraft.restored && <button className="secondary" disabled={busy||running||uploading} onClick={addRejectedDraft}>{t("Добавить неотправленное сообщение в черновик")}</button>}</>}</div>}
+          {(rejectedDraft || job?.errorCode==='codex_thread_busy') && <div className="error-banner" role="alert">
+            {!rejectedDraft?.inputUnavailable&&<p>{t(codexBusyMessage)}</p>}
+            {rejectedDraft?.restored&&<p>{t("Сообщение и вложения возвращены в черновик. Нажмите «Отправить», когда чат освободится на ПК.")}</p>}
+            {rejectedDraft&&!rejectedDraft.restored&&<>
+              <p>{t("Новый черновик сохранён. Неотправленное сообщение и вложения можно добавить к нему.")}</p>
+              <button className="secondary" disabled={busy||running||uploading} onClick={addRejectedDraft}>{t("Добавить неотправленное сообщение в черновик")}</button>
+            </>}
+          </div>}
           {!readingMode&&!planned&&(()=>{const folder=!selected&&!job&&!taskRun&&!boardChat?.context?{
               label:language==='ru'?'Папка чата':'Chat folder',value:cwd,paths:projects||health.roots,disabled:busy||uploading||demo,
               onChange:(root:string)=>{void api('/chat-library/projects',{cwd:root}).then(()=>{projectChosen.current=true;setCwd(root);window.dispatchEvent(new Event('pocket-chat-project-added'));}).catch(e=>setError(e.message));}
@@ -1589,7 +1637,9 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
             mode={canQueue?'later':running?provider==='codex'?'steer':'queue':'send'} desktop={Boolean(embedded)} blockedReason={unreachable&&!canQueue&&!demo&&connection?(embedded?t('Локальный сервер недоступен · черновик сохранится'):t('Нет связи с ПК · черновик сохранится')):undefined} enterSends={enterSendsPreference(composerPreferences,Boolean(embedded))} keyHint={Boolean(embedded)}
             canSend={!(demo||boardMissing||!(canRun||canQueue||warming)||selected?.readOnly||busy||(loading||warming)&&Boolean(pendingSend)||uploading||!attachments.every(attachmentReady)||!draft.trim()&&!attachments.length)}
             onBoardImage={liveConnection&&boardChat?.context?data=>{const image=takeBoardImageDrag(data,liveConnection,cwd);if(image)uploadBoardImages([image]);else setError(t('Это изображение относится к другой доске или подключению.'));}:undefined}
-            attachments={attachments} onRemove={id=>{boardImageLoads.current.delete(id);setAttachments(old=>old.filter(a=>a.id!==id));}} onFiles={(files,options)=>upload(files,options)} onRetry={retryUpload} onInsertText={id=>void insertPastedText(id)} onRecall={recallLast} onSend={()=>void send()}
+            codex={codexModel?{media:!!codexModel.inputModalities?.includes('audio'),tiers:running||busy?undefined:codexModel.serviceTiers,
+              tier:serviceTier,selectTier:id=>setSpeed(id?{key:speedKey,id}:null)}:undefined}
+            attachments={attachments} onRemove={id=>{activeUploads.current.get(id)?.abort();boardImageLoads.current.delete(id);setAttachments(old=>old.filter(a=>a.id!==id));}} onFiles={(files,options)=>upload(files,options)} onRetry={retryUpload} onInsertText={id=>void insertPastedText(id)} onRecall={recallLast} onSend={()=>void send()}
             stopLabel={runUnknown?t("Повторить связь"):t("Остановить {0}",engineName)} stopRetry={runUnknown} onStop={running?runUnknown?()=>retryNow():()=>void stopRun():undefined}
             controls={<>{!docked&&embedded?.onProvider&&!selected&&!job&&!taskRun&&!boardChat?.context&&<ProviderPicker connection={liveConnection||undefined} value={provider} onChange={embedded.onProvider} disabled={busy||uploading}/>}{(provider==='claude'||provider==='codex'||provider==='gemini')&&<AccessModeChip provider={provider} value={chatAccess} onChange={value=>void changeAccess(value)} running={running} liveChange={provider==='claude'} disabled={demo||Boolean(selected?.readOnly)}/>}{docked?null:account?<ModelPicker provider="custom" name={engineName} models={customModels.models} value={embedded?.pointChat?.model??customModels.model} onChange={customModels.setModel} disabled={busy||running||uploading||selected?.readOnly} disabledHint={running?t('Модель можно сменить после хода'):undefined}/>:<ModelPicker provider={provider} name={engineName} models={provider==='claude'?claudeCatalog.models:providerInfo?.models} value={model} onChange={setModel} disabled={busy||running||uploading||selected?.readOnly} disabledHint={running?t('Модель можно сменить после хода'):undefined} unavailable={provider==='claude'&&claudeCatalog.unavailable}/>}{(provider==='codex'||provider==='claude'&&!account)&&<EffortPicker provider={engineName} {...(provider==='claude'?claudeEffort:codexEffort)} disabled={busy||running||uploading||selected?.readOnly} disabledHint={running?t('Модель можно сменить после хода'):undefined}/>}</>}
             usage={liveConnection&&!demo&&provider!=='gemini'&&<UsageIndicator key={provider+liveConnection.url+liveConnection.token} connection={liveConnection} provider={provider} models={[...(provider==='claude'?claudeCatalog.models.filter(item=>item.id===(model||claudeDefaultModel)).flatMap(item=>[item.id,item.name,item.resolvedModel||'']):[]),model||(provider==='claude'?'sonnet':providerInfo?.models?.find(item=>item.isDefault||providerInfo.models?.length===1)?.id||''),providerInfo?.models?.find(item=>item.id===model||!model&&(item.isDefault||providerInfo.models?.length===1))?.name||'']}/>}/>

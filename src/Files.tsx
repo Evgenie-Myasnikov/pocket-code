@@ -6,13 +6,17 @@ import {ImageViewer} from './ImageViewer';
 import {HighlightedCode,languageForFile} from './code-highlight';
 import { ArrowLeft, Folder, FileText, ChevronRight, X, Image as ImageIcon, Search, WrapText } from 'lucide-react';
 import { request, type Connection } from './api';
+import {mediaType} from '../server/chat-media';
+import {RecordingPlayer} from './RecordingViewer';
+import {HtmlPreview} from './HtmlPreview';
 type Listing = {path: string;parent: string | null;entries: {name: string;directory: boolean;path: string;}[];};
 const imageFile=/\.(png|jpe?g|gif|webp)$/i;
-/** Read-only preview of one project file: Markdown rendered or raw, wrap, find in file; images open in the shared viewer. Limits stay on the host (2 MB text, no binary). */
+/** The host bounds text and media separately. HTML starts as source unless the user explicitly selects Start. */
 /** docked: a tab of the PC window's side panel; the panel closes it, so it has no backdrop, modal focus or close button of its own. */
-export function FilePreview({connection,root,path,onClose,scoped=false,docked=false,revision=0}:{connection:Connection;root:string;path:string;onClose():void;scoped?:boolean;docked?:boolean;revision?:number}){
+export function FilePreview({connection,root,path,onClose,scoped=false,docked=false,revision=0,launch=false}:{connection:Connection;root:string;path:string;onClose():void;scoped?:boolean;docked?:boolean;revision?:number;launch?:boolean}){
   const name=path.split(/[\\/]/).pop()||path,markdown=/\.md$/i.test(name),image=imageFile.test(name);
-  const [text,setText]=useState<string|null>(null),[picture,setPicture]=useState(''),[error,setError]=useState(''),[raw,setRaw]=useState(!markdown),[wrap,setWrap]=useState(true),[query,setQuery]=useState(''),[match,setMatch]=useState(0);
+  const recording=mediaType(name),html=/\.html?$/i.test(name);
+  const [text,setText]=useState<string|null>(null),[picture,setPicture]=useState(''),[error,setError]=useState(''),[raw,setRaw]=useState(!markdown&&!(launch&&html)),[wrap,setWrap]=useState(true),[query,setQuery]=useState(''),[match,setMatch]=useState(0);
   const panel=useRef<HTMLElement|null>(null),body=useRef<HTMLDivElement|null>(null);
   const [finding,setFinding]=useState(false);
   const searchInput=useRef<HTMLInputElement>(null),searchButton=useRef<HTMLButtonElement>(null);
@@ -21,6 +25,7 @@ export function FilePreview({connection,root,path,onClose,scoped=false,docked=fa
   useBackAction(()=>{closeSearch();return true;},110,finding);
   useEffect(()=>{if(finding)searchInput.current?.focus();},[finding]);
   useEffect(()=>{let valid=true;setText(null);setPicture('');setError('');
+    if(recording)return;
     (image?request<{mimeType:string;data?:string}>(connection,`/project-artifact?cwd=${encodeURIComponent(root)}&path=${encodeURIComponent(path)}`).then(value=>{if(valid&&value.data&&/^image\//.test(value.mimeType))setPicture(`data:${value.mimeType};base64,${value.data}`);else if(valid)setError(t('Этот файл нельзя показать'));})
       :request<{text:string}>(connection,'/file?path='+encodeURIComponent(path)+(scoped?'&cwd='+encodeURIComponent(root):'')).then(value=>{if(valid)setText(value.text);})).catch(e=>{if(valid)setError(t((e as Error).message));});
     return()=>{valid=false;};},[connection,root,path,scoped,revision]);
@@ -38,14 +43,16 @@ export function FilePreview({connection,root,path,onClose,scoped=false,docked=fa
       </>}
       {!docked&&<button className="file-reader-action" title={t('Закрыть файл')} aria-label={t('Закрыть файл')} onClick={onClose}><X size={18}/></button>}
     </header>
-    {text!==null&&(markdown||finding)&&<div className="file-reader-toolbar">
+    {text!==null&&(markdown||html||finding)&&<div className="file-reader-toolbar">
+      {html&&<div className="segmented" role="group" aria-label={t('Вид файла')}><button aria-pressed={!raw} onClick={()=>{setRaw(false);closeSearch();}}>{t('Запустить')}</button><button aria-pressed={raw} onClick={()=>setRaw(true)}>{t('Исходный')}</button></div>}
       {markdown&&<div className="segmented" role="group" aria-label={t('Вид файла')}><button aria-pressed={!raw} onClick={()=>{setRaw(false);setQuery('');}}>{t('Оформленный')}</button><button aria-pressed={raw} onClick={()=>setRaw(true)}>{t('Исходный')}</button></div>}
       {finding&&<label className="file-reader-search"><Search size={15} aria-hidden="true"/><input ref={searchInput} type="search" aria-label={t('Найти в файле')} placeholder={t('Найти в файле')} value={query} onChange={event=>{setQuery(event.target.value);if(event.target.value)setRaw(true);}} onKeyDown={event=>{if(event.key==='Enter'&&parts?.count){event.preventDefault();setMatch(value=>(value+(event.shiftKey?parts.count-1:1))%parts.count);}}}/>{query.trim()&&<span role="status">{parts?.count?t('{0} из {1}',match+1,parts.count):t('Нет совпадений')}</span>}</label>}
     </div>}
-    <div className="file-preview-body" ref={body}>
+    <div className={'file-preview-body'+(recording||html&&!raw?' interactive-file':'')} ref={body}>
+      {recording&&<RecordingPlayer key={path+revision} title={name} video={recording.startsWith('video/')} path={path} connection={connection} cwd={root}/>}
       {error&&<p className="project-docs-error" role="alert">{error}</p>}
-      {!error&&text===null&&!picture&&<p className="muted" role="status">{t('Загружаем файл…')}</p>}
-      {text!==null&&(raw?<pre className={wrap?'wrap':''}>{parts?parts.result:<HighlightedCode text={text} lang={languageForFile(path)}/>}</pre>:<div className="file-markdown"><Markdown text={text}/></div>)}
+      {!recording&&!error&&text===null&&!picture&&<p className="muted" role="status">{t('Загружаем файл…')}</p>}
+      {text!==null&&(raw?<pre className={wrap?'wrap':''}>{parts?parts.result:<HighlightedCode text={text} lang={languageForFile(path)}/>}</pre>:html?<HtmlPreview connection={connection} root={root} path={path} text={text}/>:<div className="file-markdown"><Markdown text={text}/></div>)}
     </div>
   </section>;
   return docked?reader:<div className="modal-backdrop file-reader-backdrop">{reader}</div>;

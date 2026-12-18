@@ -1,4 +1,5 @@
-export type CodexModel = { id: string; name: string; reasoningEfforts: string[]; defaultReasoningEffort?: string; isDefault: boolean };
+import type {ProviderModel} from './provider-model.js';
+export type CodexModel = ProviderModel & { reasoningEfforts: string[]; isDefault: boolean };
 
 // Efforts are advertised strings, not a fixed enum: newer Codex models can
 // introduce options without requiring another bridge release.
@@ -19,7 +20,13 @@ export function codexModels(data: unknown, purpose: 'picker' | 'validation' = 'p
     && (purpose === 'validation' || !hiddenFromPicker(model))).map(model => {
     const reasoningEfforts: string[] = [...new Set<string>((Array.isArray(model.supportedReasoningEfforts) ? model.supportedReasoningEfforts : [])
       .map((option: any) => option?.reasoningEffort).filter((effort: unknown): effort is string => typeof effort === 'string' && codexEffortPattern.test(effort)))];
+    const inputModalities = Array.isArray(model.inputModalities)
+      ? model.inputModalities.filter((value: unknown) => value === 'text' || value === 'image' || value === 'audio') : undefined;
+    const serviceTiers = (Array.isArray(model.serviceTiers) ? model.serviceTiers : [])
+      .filter((tier: any) => typeof tier?.id === 'string' && codexEffortPattern.test(tier.id) && typeof tier.name === 'string' && tier.name.trim())
+      .map((tier: any) => ({id:tier.id, name:tier.name.slice(0,60), description:typeof tier.description === 'string' ? tier.description.slice(0,240) : ''}));
     return { id: model.model, name: typeof model.displayName === 'string' ? model.displayName : model.model, reasoningEfforts,
+      ...(inputModalities ? {inputModalities} : {}), ...(serviceTiers.length ? {serviceTiers} : {}),
       ...(reasoningEfforts.includes(model.defaultReasoningEffort) ? { defaultReasoningEffort: model.defaultReasoningEffort as string } : {}), isDefault: model.isDefault === true };
   });
 }

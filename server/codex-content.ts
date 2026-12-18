@@ -3,6 +3,7 @@ import path from 'node:path';
 import { allowedPath } from './security.js';
 import type { Block, ChatMessage } from './types.js';
 import { codexAgents } from './subagents.js';
+import {videoApp, videoInstruction} from './chat-media.js';
 
 const imageTypes: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
 function inlineImage(value: unknown): Block | null {
@@ -32,6 +33,7 @@ function outputBlocks(content: unknown): Block[] {
   if (typeof content === 'string') return [{ type: 'text', text: content }];
   if (!Array.isArray(content)) return [{ type: 'text', text: JSON.stringify(content ?? '') }];
   return content.map((item: any) => {
+    if (item?.type === 'audio') return {type:'text',text:'[Audio]'};
     if (item?.type === 'image' && typeof item.data === 'string' && imageTypes[`.${item.mimeType?.split('/')[1]}`])
       return { type: 'image', source: { type: 'base64', data: item.data, media_type: item.mimeType } };
     if (item?.type === 'text' && typeof item.text === 'string') return { type: 'text', text: item.text };
@@ -56,7 +58,10 @@ export async function codexMessage(item: any, roots: string[], live = false): Pr
     case 'userMessage':
       role = 'user';
       for (const part of item.content || []) {
-        if (part.type === 'text') blocks.push({ type: 'text', text: part.text });
+        if (part.type === 'text' && typeof part.text==='string') blocks.push({ type: 'text', text: part.text.startsWith(videoInstruction+'\n\n') ? part.text.slice(videoInstruction.length+2) : part.text });
+        else if (part.type === 'mention' && part.path === videoApp.path) continue;
+        else if (part.type === 'localAudio' && typeof part.path === 'string') blocks.push({type:'attachment',attachmentPath:part.path});
+        else if (part.type === 'audio') blocks.push({type:'text',text:'[Audio]'});
         else if (part.type === 'localImage') blocks.push(await localImageBlock(roots, part.path) || { type: 'text', text: `[Image: ${path.basename(part.path)}]` });
         else if (part.type === 'image' && typeof part.url === 'string') blocks.push(inlineImage(part.url) || { type: 'text', text: '[Image unavailable]' });
         else blocks.push({ type: 'codexInput', content: part });
@@ -72,6 +77,13 @@ export async function codexMessage(item: any, roots: string[], live = false): Pr
       break;
     case 'fileChange': blocks = [{ type: 'tool_use', id: item.id, name: 'File changes', input: { changes: item.changes, status: item.status } }]; break;
     case 'mcpToolCall':
+      if(item.server==='codex_apps'&&['video_understanding.get_metadata','video_understanding.video_view'].includes(item.tool)){
+        // The frame samples and provider source references belong to the analysis, not the user's gallery.
+        blocks=[{type:'tool_use',id:item.id,name:`${item.server}/${item.tool}`,input:{status:item.status}}];
+        const failed=Boolean(item.error||item.result?.isError);
+        if(item.result||failed)blocks.push({type:'tool_result',tool_use_id:item.id,content:failed?'Video analysis failed.':'',is_error:failed});
+        break;
+      }
       blocks = [{ type: 'tool_use', id: item.id, name: `${item.server}/${item.tool}`, input: item.arguments }];
       if (item.result) blocks.push({ type: 'tool_result', tool_use_id: item.id, content: outputBlocks(item.result.content ?? item.result), is_error: Boolean(item.result.isError) });
       if (item.error) blocks.push({ type: 'tool_result', tool_use_id: item.id, content: item.error.message || 'Tool failed', is_error: true });
@@ -81,6 +93,8 @@ export async function codexMessage(item: any, roots: string[], live = false): Pr
       if (item.contentItems) blocks.push({ type: 'tool_result', tool_use_id: item.id, content: outputBlocks(item.contentItems), is_error: item.success === false });
       break;
     case 'functionCallOutput': blocks = [{ type: 'tool_result', tool_use_id: item.id, content: outputBlocks(item.output) }]; break;
+    case 'sleep':
+      blocks=[{type:'tool_use',id:item.id,name:'Wait',input:{durationMs:item.durationMs}}];break;
     case 'imageView':
       blocks = [await localImageBlock(roots, item.path) || { type: 'text', text: `[Image: ${path.basename(item.path)}]` }]; break;
     case 'imageGeneration': {

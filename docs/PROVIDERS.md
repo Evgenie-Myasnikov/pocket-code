@@ -41,6 +41,14 @@ An existing Desktop conversation can be readable while another process owns its 
 
 The question-mark control explains the setting. Changing access applies to subsequent work, not an already running turn. Jira reviewer/QA workflows retain their read-only behavior.
 
+### Recordings and interactive results (0.29.22)
+
+Select a compatible model such as GPT-6.3 Astra and choose **+ → Video and audio**. Open a recording to check it before sending. Pocket Code transfers MP4, WebM and supported audio files in chunks up to 512 MB per recording. Codex needs Video Understanding enabled for video analysis. Audio goes to models that advertise audio input. The provider may impose additional limits.
+
+When offered by Codex, **Persistent** is a reasoning effort and **Fast** applies to one turn. Check the usage notice before selecting Fast.
+
+Ask the agent to save the output in the project and include a Markdown link to a file such as `demo/movie.mp4` or `demo/index.html`. Choose **Play**, **Start** or **Open** under the answer. **Results** also lists recordings and web apps. A folder link ending in `/` opens its `index.html`. Start previews local HTML with directly referenced scripts, styles and images from that folder or its subfolders. External dependencies, shell commands and development servers are outside the preview. On Android with the native bridge, scripts stay disabled.
+
 ## GitHub Copilot
 
 1. Select **Copilot** and open **Settings → AI & workspace**.

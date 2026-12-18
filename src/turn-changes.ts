@@ -3,10 +3,27 @@ import {describeTool} from './tool-registry';
 import {parseClaudeTaskNotification} from './claude-task-notification';
 import {resultPath} from './project-path';
 import {editFiles,type EditLine} from './edit-diff';
+import {extractChatOutputs} from './chat-outputs';
+import {mediaType} from '../server/chat-media';
 
 /** What one file went through in a turn: its diff lines (with context) and their counts, from every edit of it in the turn. */
 export type FileChange={lines:EditLine[];added:number;removed:number};
-export type TurnChanges={files:string[];added:number;removed:number;countsUnknown?:boolean;deleted?:string[];byFile?:Record<string,FileChange>};
+export type TurnChanges={files:string[];added:number;removed:number;countsUnknown?:boolean;deleted?:string[];byFile?:Record<string,FileChange>;previews?:string[]};
+/** A renderer may create files via the shell. A link is previewable, but is not evidence of an edit. */
+function previewPaths(cwd:string|undefined,answer:ChatMessage|undefined,files:Map<string,boolean>){
+ const playable=(file:string)=>mediaType(file)||/\.html?$/i.test(file);
+ const paths=new Set<string>();
+ if(cwd&&answer){
+   const blocks=answer.blocks.filter(block=>block.type==='text'&&/[\[`]/.test(block.text||''));
+   for(const output of extractChatOutputs([{...answer,blocks}],40)){
+     if(!output.path)continue;
+     const file=resultPath(cwd,output.path.replace(/\/$/,'/index.html'));
+     if(file&&playable(file)&&!files.get(file))paths.add(file);
+   }
+ }
+ for(const [file,deleted] of files)if(!deleted&&playable(file))paths.add(file);
+ return [...paths];
+}
 /** A turn starts with something the person wrote; tool results and background notices do not start one. */
 export const startsTurn=(message:ChatMessage)=>message.role==='user'&&message.blocks.some(block=>block.type==='text'&&!parseClaudeTaskNotification(block.text||'')||block.type==='image'||block.type==='document'||block.type==='attachment');
 /** Resolve later snapshots of one invocation at its original position. One snapshot
@@ -39,9 +56,12 @@ export function canonicalCalls(messages:ChatMessage[]):ChatMessage[]{
 export function turnChanges(messages:ChatMessage[],results?:Map<string,Block>,running=false,cwd?:string):Map<string,TurnChanges>{
  const changes=new Map<string,TurnChanges>(),files=new Map<string,boolean>();let added=0,removed=0,last='',countsUnknown=false;
  let byFile:Record<string,FileChange>={};
+ let answer:ChatMessage|undefined;
  const close=()=>{
    const deleted=[...files].filter(([,gone])=>gone).map(([file])=>file);
-   if(files.size&&last)changes.set(last,{files:[...files.keys()],added,removed,...(deleted.length?{deleted}:{}),...(countsUnknown?{countsUnknown}: {}),byFile});
+   const previews=previewPaths(cwd,answer,files);
+   if((files.size||previews.length)&&last)changes.set(last,{files:[...files.keys()],added,removed,...(deleted.length?{deleted}:{}),...(countsUnknown?{countsUnknown}: {}),byFile,...(previews.length?{previews}:{})});
+   answer=undefined;
    files.clear();added=0;removed=0;last='';countsUnknown=false;byFile={};
  };
  for(const message of canonicalCalls(messages)){
@@ -73,7 +93,10 @@ export function turnChanges(messages:ChatMessage[],results?:Map<string,Block>,ru
    if(!measured||contained!==view.files.length)countsUnknown=true;
    added+=view.added;removed+=view.removed;
   }
-  if(message.role==='assistant')last=message.id;
+  if(message.role==='assistant'){
+    last=message.id;
+    if(message.blocks.some(block=>block.type==='text'))answer=message;
+  }
  }
  if(!running)close();
  return changes;

@@ -16,9 +16,10 @@ import {Followups,type FollowupInput} from './followups.js';
 import { codexPermissions, verifyCodexPermissions, type CodexAccess } from './codex-access.js';
 import { normalizeCodexUsage } from './codex-usage.js';
 import { codexModels } from './codex-models.js';
+import { codexInput } from './codex-input.js';
 import { coalesceReads } from './read-coalescer.js';
 
-type StartInput = { id: string; cwd: string; sessionId?: string; text: string; model?: string; reasoningEffort?: string; mode: 'default' | 'plan'; codexAccess?: CodexAccess; maxBudgetUsd: number; approvalTimeoutMs?: number; displayText?: string; baseMessageCount?: number; attachmentPaths?: string[]; jira?: JobView['jira'] };
+type StartInput = { id: string; cwd: string; sessionId?: string; text: string; model?: string; reasoningEffort?: string; serviceTier?: string; mode: 'default' | 'plan'; codexAccess?: CodexAccess; maxBudgetUsd: number; approvalTimeoutMs?: number; displayText?: string; baseMessageCount?: number; attachmentPaths?: string[]; jira?: JobView['jira'] };
 type Pending = { finish: (allow: boolean, answers?: Record<string, string>, remember?: boolean) => void };
 type CodexJob = JobView & { liveSummaries?:Map<string,string[]>; pending: Map<string, Pending>; turnId?: string; acceptingEvents: boolean; cancelled: boolean; eventQueue: Promise<void>; followups?:Followups; approvalTimeoutMs?: number; historySize?: number };
 export type CodexSession = { sessionId: string; summary: string; cwd: string; lastModified: number; gitBranch?: string; source: 'codex'; provider: 'codex'; readOnly?: boolean };
@@ -31,6 +32,7 @@ export class CodexService {
   // only once the RPC reply has confirmed both thread identity and working directory.
   private earlyThreads=new Set<string>();
   private usageByJob=new WeakMap<CodexJob,CodexTurnGeneration>();
+  private modelByJob=new WeakMap<CodexJob,string>();
   async refreshAuthentication(){if(this.list().some(job=>job.status==='running'))throw new HttpError(409,'Provider is busy');const old=this.rpc;this.rpc=undefined;this.ready=undefined;old?.close();}
   async usage() { return normalizeCodexUsage(await (await this.connect()).request('account/rateLimits/read', {})); }
   private boardMcp:BoardMcpConfiguration=()=>({});
@@ -369,13 +371,10 @@ export class CodexService {
     const job=this.get(id);job.followups??=new Followups();
     await job.followups.run(input,async()=>{
       if(job.status!=='running'||job.cancelled||!job.turnId||!job.acceptingEvents)throw new HttpError(409,'The active turn has ended or is not ready. Your draft is preserved.');
-      const turnId=job.turnId,parts:any[]=[{type:'text',text:input.text}];
-      for(const attachment of input.attachmentPaths||[]){
-        const file=await allowedPath([...this.roots,...(this.options.attachmentRoots||[])],attachment);
-        if(/\.(png|jpe?g|gif|webp)$/i.test(file))parts.push({type:'localImage',path:file});
-      }
+      const turnId=job.turnId,rpc=await this.connect();
+      const parts=await codexInput(rpc,job.sessionId!,this.modelByJob.get(job),[...this.roots,...(this.options.attachmentRoots||[])],input);
       if(job.status!=='running'||job.cancelled||job.turnId!==turnId)throw new HttpError(409,'The active turn has ended. Your draft is preserved.');
-      await (await this.connect()).request('turn/steer',{threadId:job.sessionId,expectedTurnId:turnId,input:parts,clientUserMessageId:input.id});
+      await rpc.request('turn/steer',{threadId:job.sessionId,expectedTurnId:turnId,input:parts,clientUserMessageId:input.id});
       job.messages.push({id:input.id,role:'user',blocks:userInputBlocks(input)});job.revision++;
     });
     return this.view(job);
@@ -410,12 +409,6 @@ export class CodexService {
     try {
       const cwd = await allowedPath(this.roots, input.cwd, true), rpc = await this.connect();
       if (job.cancelled) return;
-      const turnInput: any[] = [{ type: 'text', text: input.text }];
-      for (const attachment of input.attachmentPaths || []) {
-        const file = await allowedPath([...this.roots, ...(this.options.attachmentRoots || [])], attachment);
-        if (/\.(png|jpe?g|gif|webp)$/i.test(file)) turnInput.push({ type: 'localImage', path: file });
-        else turnInput.push({ type: 'text', text: `Attached file on this PC: ${file}` });
-      }
       if (input.sessionId) {
         const original = await this.readThread(input.sessionId);
         if (path.resolve(original.cwd).toLowerCase() !== cwd.toLowerCase()) throw new HttpError(409, 'Select the original project before continuing this Codex chat.');
@@ -435,21 +428,25 @@ export class CodexService {
       job.sessionId = session.thread.id; job.cwd = cwd; job.revision++;
       if(this.earlyThreads.delete(session.thread.id))this.recordEvent?.(job,'thread/started');
       if (job.cancelled) return;
-      if (input.reasoningEffort) {
-        const catalog = codexModels((await rpc.request('model/list', { includeHidden: false, limit: 100 })).data, 'validation');
-        const effectiveModel = input.model || session.model;
-        const model = catalog.find(candidate => candidate.id === effectiveModel);
-        if (!model?.reasoningEfforts.includes(input.reasoningEffort)) throw new HttpError(400, 'This reasoning effort is unavailable for the selected Codex model. Refresh the models and choose another effort.');
-      }
+      const effectiveModel = input.model || session.model;
+      if(effectiveModel)this.modelByJob.set(job,effectiveModel);
+      const turnInput = await codexInput(rpc,session.thread.id,effectiveModel,[...this.roots,...(this.options.attachmentRoots||[])],input).catch(error=>{
+        // The runtime has not received the turn. Do not leave an apparent user message behind.
+        if(!job.cancelled){job.errorCode='codex_input_unavailable';job.messages=[];job.messagesRevision=(job.messagesRevision||0)+1;}
+        throw error;
+      });
       if (job.cancelled) return;
       job.acceptingEvents = true;
       // Recent runtimes keep a tool environment with its own default directory, independent of thread.cwd.
       const environmentId=session.thread.environments?.[0]?.environmentId;
       const result = await rpc.request('turn/start', { threadId: job.sessionId, input: turnInput, cwd, runtimeWorkspaceRoots:[cwd],
+        additionalContext:{pocket_code_previews:{kind:'application',value:
+          'When delivering a video, audio file or runnable web demo, include a Markdown link to the actual output inside the project, using its relative path. Pocket Code can play MP4, WebM and audio and open a static HTML entry point such as demo/index.html with sibling assets. Link only files you created or verified. The viewer does not launch shell commands or development servers.'}},
         ...(typeof environmentId==='string' && environmentId ? {environments:[{environmentId,cwd,runtimeWorkspaceRoots:[cwd]}]} : {}),
         approvalPolicy, approvalsReviewer,
         ...(input.model ? { model: input.model } : {}), clientUserMessageId: job.messages[0].id,
         ...(input.reasoningEffort ? { effort: input.reasoningEffort } : {}),
+        ...(input.serviceTier ? {serviceTierForTurn:input.serviceTier} : {}),
         sandboxPolicy });
       job.turnId = result.turn.id; job.revision++;
       if (job.cancelled) { await this.interrupt(job, rpc); this.finish(job, 'stopped'); }

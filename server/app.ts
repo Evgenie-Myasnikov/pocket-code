@@ -15,6 +15,8 @@ import {CustomProviders,mountCustomProviders} from './custom-providers.js';
 import {LocalModels,mountLocalModels,discoverStrata,countStrataEngines} from './local-models.js';
 import {WindowsJiraStore} from './jira-vault.js';
 import {messageAttachment} from './message-attachment.js';
+import {MediaTransfers,decodeUpload} from './media-transfer.js';
+import {maxMediaBytes,mediaChunkBytes} from './chat-media.js';
 import {projectRuleSettings,saveProjectRuleSettings} from './project-rules.js';
 import {mountBoards,createWorkspaceAccess,workspaceRequest} from './boards.js';
 import {DeviceRegistry} from './devices.js';
@@ -810,16 +812,29 @@ export async function createApp(config: Config, jobs = new Jobs(), sdk: SDK = { 
     send({ messages: data.slice(0, 100).map(normalize).filter(Boolean), next: data.length > 100 ? offset + 100 : null });
   });
   const uploads = new Map<string, { path: string; name: string; cwd: string; expires: number }>();
+  const transfers = new MediaTransfers(config.uploads);
+  const fileFields = z.object({cwd:text,name:z.string().min(1).max(255)});
+  const uploadBody = z.union([
+    fileFields.extend({base64:z.string().max(14_000_000)}).strict(),
+    fileFields.extend({chunk:z.string().max(mediaChunkBytes*4/3),uploadId:uuid.optional(),
+      total:z.number().int().positive().max(maxMediaBytes),offset:z.number().int().nonnegative()}).strict(),
+    z.object({cwd:text,cancel:uuid}).strict()
+  ]);
   app.post('/api/uploads', async (req, res) => {
-    const body = z.object({ cwd: text, name: z.string().min(1).max(255), base64: z.string().max(14_000_000) }).parse(req.body);
+    const body = uploadBody.parse(req.body);
     const cwd = await allowedPath(accessRoots(), body.cwd, true);
+    if('cancel' in body){await transfers.cancel(cwd,body.cancel);res.json({ok:true});return;}
     if (terminals.list().some(t => t.cwd === cwd && t.status === 'running')) throw new HttpError(409, 'В проекте открыт живой терминал. Завершите его перед загрузкой вложений для обычного чата.');
-    if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(body.base64)) throw new HttpError(400, 'Неверный формат файла');
-    const buffer = Buffer.from(body.base64, 'base64');
-    if (buffer.length > 10 * 1024 * 1024) throw new HttpError(413, 'Максимальный размер файла — 10 МБ');
     // Upload outside the project: an attachment can never overwrite code, hooks, or settings.
     for (const [id, u] of uploads) if (u.expires < Date.now()) uploads.delete(id);
     if (uploads.size >= 200) throw new HttpError(429, 'Лимит вложений. Перезапустите сервер после очистки папки uploads.');
+    if('chunk' in body){
+      const {id,name,size,path:file}=await transfers.receive(cwd,body);
+      if(file)uploads.set(id,{path:file,name,cwd,expires:Date.now()+86400000});
+      res.json({id,name,size});return;
+    }
+    const buffer = decodeUpload(body.base64);
+    if (buffer.length > 10 * 1024 * 1024) throw new HttpError(413, 'Максимальный размер файла — 10 МБ');
     const id = randomUUID(), name = safeFilename(body.name), dir = path.join(config.uploads, id);
     await mkdir(dir, { recursive: true });
     const file = path.join(dir, name); await writeFile(file, buffer, { flag: 'wx' });
@@ -858,6 +873,7 @@ export async function createApp(config: Config, jobs = new Jobs(), sdk: SDK = { 
   const jobSettings = z.object({provider:providerSchema, cwd:text, account:uuid.optional(),
       model: z.union([z.literal(''), z.string().regex(modelIdPattern)]).default(''),
       reasoningEffort: z.string().regex(codexEffortPattern).optional(),
+      serviceTier: z.string().regex(codexEffortPattern).optional(),
       claudeEffort:z.enum(['low','medium','high','xhigh','max']).optional(),claudeAccess:z.enum(['default','acceptEdits','bypassPermissions']).optional(), mode: z.enum(['default', 'plan']).default('default'), codexAccess: codexAccessSchema,copilotAccess:z.enum(['full','ask']).optional(),geminiAccess:z.enum(['default','auto_edit','yolo']).optional(), maxBudgetUsd: z.number().min(0.1).max(100).default(5),
       approvalTimeoutMinutes: z.union([z.literal(0), z.literal(10), z.literal(60)]).default(0)});
   type JobSettings=z.infer<typeof jobSettings>;
@@ -865,6 +881,7 @@ export async function createApp(config: Config, jobs = new Jobs(), sdk: SDK = { 
   type ChatJobSettings=z.infer<typeof chatJobSettings>;
   function validateJobSettings(body:ChatJobSettings) {
     if (body.provider !== 'codex' && body.reasoningEffort) throw new HttpError(400, 'Reasoning effort is available for Codex chats only.');
+    if (body.provider !== 'codex' && body.serviceTier) throw new HttpError(400, 'Speed selection is available for Codex chats only.');
     if (body.provider !== 'copilot' && body.copilotAccess) throw new HttpError(400, 'Copilot access is available for Copilot chats only.');
     if (body.provider !== 'gemini' && body.geminiAccess) throw new HttpError(400, 'Gemini access is available for Gemini chats only.');
     // A custom provider runs the same Claude Code agent with that provider's URL, key and chosen model.
@@ -1267,7 +1284,8 @@ export async function createApp(config: Config, jobs = new Jobs(), sdk: SDK = { 
   });
   app.get('/api/message-attachment', async (req,res) => {
     const cwd=await allowedPath(accessRoots(),text.parse(req.query.cwd),true);
-    res.json(await messageAttachment(cwd,config.uploads,text.parse(req.query.path)));
+    const offset=z.coerce.number().int().nonnegative().optional().parse(req.query.mediaOffset);
+    res.json(await messageAttachment(cwd,config.uploads,text.parse(req.query.path),offset));
   });
   // Sizes for the file list of a turn result. Each path is checked against the chat's folder; a missing or outside file is null.
   app.post('/api/file-sizes', async (req, res) => {
@@ -1322,7 +1340,7 @@ export async function createApp(config: Config, jobs = new Jobs(), sdk: SDK = { 
       engine.start({id,cwd:sourceRoot,text:prompt,displayText:'Check Pocket Code compatibility after an AI runtime update.',mode:'default',codexAccess:'full',maxBudgetUsd:5});
     });
   }
-  const closeTaskServices=async()=>{closeText();await scheduled.close();await generationStore.flush();providerEvents.close();await taskChains.close();await disposeNotifications();await taskRuntime!.close();};
+  const closeTaskServices=async()=>{closeText();await transfers.close();await scheduled.close();await generationStore.flush();providerEvents.close();await taskChains.close();await disposeNotifications();await taskRuntime!.close();};
   app.locals.closeTaskServices=closeTaskServices;
   return { app, jobs, terminals, queue, codexQueue, copilotQueue, workflow, isBusy, maintainEngines, closeTaskServices, taskRuntime };
 }

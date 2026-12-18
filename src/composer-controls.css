@@ -114,6 +114,8 @@
 .composer-add-menu{position:fixed;z-index:var(--z-menu);width:min(300px,calc(100vw - 48px));padding:6px;border:1px solid var(--line);border-radius:16px;background:var(--panel);box-shadow:0 8px 24px var(--shadow-soft)}
 .composer-add-menu>button{display:flex;align-items:center;gap:10px;width:100%;min-height:44px;padding:8px;border:0;background:transparent;color:var(--text);border-radius:10px;text-align:left;font:inherit}
 .composer-add-menu>button:hover{background:var(--bg-hover)}
+.composer-add-menu>button small{display:block;margin-top:2px;color:var(--muted);font-size:.9em}
+.composer-add-menu>button[aria-pressed=true]{color:var(--accent)}
 .composer-add-menu .chat-project-attach{display:flex;align-items:center;gap:8px;padding:0 8px;font-size:inherit}
 .composer-add-menu .chat-project-attach select{min-width:0;flex:1;max-width:100%;color:var(--text);min-height:44px}
 @media(max-width:760px){:root[data-theme] .prompt-composer.assistant-composer{padding-inline:9px}:root[data-theme] .assistant-composer .composer-tools :is(.icon-button,.send-button){width:44px;min-width:44px;height:44px;min-height:44px}.assistant-composer .composer-tools{grid-template-columns:44px minmax(0,1fr) auto}.assistant-composer .send-button::before,.assistant-composer .stop-button.stop-primary::before{inset:6px}}
@@ -138,6 +140,7 @@
 .composer-submit:has(.usage-indicator[data-flash]) :is(.send-button,.stop-button){--submit-icon-opacity:0;--submit-icon-scale:.6}
 
 @container(max-width:600px){
+ .assistant-composer .composer-tools :is(select,.access-chip,.improve-compact){min-height:44px;min-width:44px}
  .prompt-composer .composer-models{gap:0;flex-wrap:nowrap}
  .prompt-composer .access-chip{padding-inline:0;min-width:44px;justify-content:center}
  .prompt-composer .access-chip>span,.prompt-composer .access-chip>svg:last-child{display:none}

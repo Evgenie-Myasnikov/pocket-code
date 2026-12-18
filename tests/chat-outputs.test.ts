@@ -1,8 +1,27 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {extractChatOutputs,outputReference} from '../src/chat-outputs.js';
+import {turnChanges} from '../src/turn-changes.js';
 import type {Block,ChatMessage} from '../server/types.js';
 const message=(id:string,blocks:Block[],role:ChatMessage['role']='assistant'):ChatMessage=>({id,role,blocks});
+
+test('playable links and folders are scoped to a finished turn without claiming unrelated edits',()=>{
+  const answer=message('answer',[{type:'text',text:[
+    '![Clip](demo/movie.mp4) [Demo](demo/) [Sound](demo/theme.wav) `demo/extra.webm`',
+    '[Remote](https://example.test/clip.mp4) [Outside](../secret.mp4) [Gone](demo/old.webm)',
+    '```sh','echo `demo/sample.mp4`','```',
+  ].join('\n')}]);
+  const items=extractChatOutputs([answer]);
+  assert.equal(items.find(item=>item.title==='Clip')?.category,'media');
+  assert.equal(items.find(item=>item.title==='Demo')?.category,'apps');
+  assert.equal(items.find(item=>item.title==='Remote')?.category,'links');
+  const messages=[message('change',[{id:'edit',type:'tool_use',name:'File changes',input:{status:'completed',
+    changes:[{kind:{type:'delete'},path:'demo/old.webm',diff:'@@\n-old'}]}}]),answer];
+  assert.equal(turnChanges(messages,undefined,true,'/project').size,0);
+  const result=turnChanges(messages,undefined,false,'/project').get('answer');
+  assert.deepEqual(result?.files,['demo/old.webm']);
+  assert.deepEqual(result?.previews,['demo/extra.webm','demo/movie.mp4','demo/index.html','demo/theme.wav']);
+});
 
 test('results index separates user attachments from images returned in user-role tool results',()=>{
   const outputs=extractChatOutputs([

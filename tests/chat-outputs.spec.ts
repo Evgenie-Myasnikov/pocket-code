@@ -1,4 +1,4 @@
-import {openChatList,newChat,chooseProvider} from './chat-navigation';
+import {openChatList,chatMenu,chooseProvider} from './chat-navigation';
 import {test,expect,type Page} from '@playwright/test';
 const connection={url:'http://127.0.0.1:4319',token:'test-only-'.repeat(5)};
 const cwd='C:\\Workspace\\example';
@@ -44,10 +44,14 @@ async function setup(page:Page,language='en',scale=100,options:{delay?:Promise<v
   await page.goto('http://127.0.0.1:5173');await openChatList(page);await chooseProvider(page,'codex');await page.getByRole('button',{name:/Results example/}).click();
   await expect(page.getByText('const result = 42;', {exact:true})).toBeVisible();
 }
+async function openResults(page:Page){
+  await chatMenu(page).click();
+  await page.getByRole('menuitem',{name:/^(Results|Результаты)$/}).click();
+}
 const panel=(page:Page)=>page.locator('.chat-outputs-panel');
 
 test('results categories isolate outputs from sources and Back preserves the parent draft',async({page})=>{
-  await page.setViewportSize({width:390,height:844});await setup(page);await page.getByLabel('Message Codex').fill('Parent draft remains here');await page.getByRole('button',{name:'Results',exact:true}).click();
+  await page.setViewportSize({width:390,height:844});await setup(page);await page.getByLabel('Message Codex').fill('Parent draft remains here');await openResults(page);
   await expect(panel(page)).toBeVisible();await expect(panel(page).getByText('Your brief',{exact:true})).toHaveCount(1);
   await panel(page).getByRole('button',{name:'Agent',exact:true}).click();await expect(panel(page).getByText('Your brief',{exact:true})).toHaveCount(0);
   await expect(panel(page).getByRole('button',{name:/^(Code|Tools) \d/})).toHaveCount(0);
@@ -55,12 +59,12 @@ test('results categories isolate outputs from sources and Back preserves the par
   await expect(panel(page).getByText('const result = 42;',{exact:true})).toHaveCount(0);
   await panel(page).getByRole('button',{name:'Mine',exact:true}).click();await expect(panel(page).locator('.chat-output-row')).toHaveCount(1);
   await panel(page).getByRole('button',{name:/Your brief/}).click();await expect(panel(page).getByText('Keep this input separate.')).toBeVisible();
-  await page.keyboard.press('Escape');await page.keyboard.press('Escape');await expect(panel(page)).toHaveCount(0);await expect(page.getByLabel('Message Codex')).toHaveValue('Parent draft remains here');await expect(page.getByRole('button',{name:'Results',exact:true})).toBeFocused();
+  await page.keyboard.press('Escape');await page.keyboard.press('Escape');await expect(panel(page)).toHaveCount(0);await expect(page.getByLabel('Message Codex')).toHaveValue('Parent draft remains here');await expect(chatMenu(page)).toBeFocused();
 });
 
 test('documents load on selection while visible local image cards load authenticated thumbnails and ignore stale documents',async({page})=>{
   let release!:()=>void;const delay=new Promise<void>(resolve=>{release=resolve;}),calls:string[]=[];
-  await page.setViewportSize({width:390,height:844});await setup(page,'en',100,{calls,delay});await page.getByRole('button',{name:'Results',exact:true}).click();expect(calls).not.toContain('docs/report.md');
+  await page.setViewportSize({width:390,height:844});await setup(page,'en',100,{calls,delay});await openResults(page);expect(calls).not.toContain('docs/report.md');
   await panel(page).getByRole('button',{name:/Project report/}).click();await expect(panel(page).getByText('Loading…')).toBeVisible();
   await page.keyboard.press('Escape');await panel(page).getByRole('button',{name:/Generated chart/}).click();await expect(page.getByRole('dialog',{name:'Image',exact:true}).locator('.image-viewer-image')).toBeVisible();release();
   await expect(panel(page).getByRole('heading',{name:'Project result'})).toHaveCount(0);
@@ -71,7 +75,7 @@ test('documents load on selection while visible local image cards load authentic
 
 test('external media requires an explicit load and nested image Back keeps the Results context',async({page})=>{
   let remoteRequests=0;await page.route('https://media.example.test/**',route=>{remoteRequests++;return route.fulfill({contentType:'image/png',body:Buffer.from(png,'base64')});});
-  await page.setViewportSize({width:390,height:844});await setup(page);await page.getByRole('button',{name:'Results',exact:true}).click();
+  await page.setViewportSize({width:390,height:844});await setup(page);await openResults(page);
   await panel(page).getByRole('button',{name:/^Images \d/}).click();expect(remoteRequests).toBe(0);
   await panel(page).getByRole('button',{name:/External sample/}).click();expect(remoteRequests).toBe(0);
   await expect(page.locator('.image-overlay')).toBeVisible();
@@ -92,7 +96,7 @@ test('image gallery decodes only nearby authenticated thumbnails with bounded re
     await route.fulfill({json:{name:'image.png',mimeType:'image/png',data:image}});active--;
   });
   await page.addInitScript(()=>{(window as any).__releasedThumbnails=0;const revoke=URL.revokeObjectURL;URL.revokeObjectURL=function(url){(window as any).__releasedThumbnails++;revoke.call(URL,url);};});
-  await page.reload();await openChatList(page);await page.getByRole('button',{name:/Results example/}).click();await page.getByRole('button',{name:'Results',exact:true}).click();await panel(page).getByRole('button',{name:/^Images \d/}).click();
+  await page.reload();await openChatList(page);await page.getByRole('button',{name:/Results example/}).click();await openResults(page);await panel(page).getByRole('button',{name:/^Images \d/}).click();
   await expect.poll(()=>calls.length).toBe(2);await page.waitForTimeout(150);expect(calls.length).toBe(2);release();
   await expect(panel(page).getByRole('button',{name:'Asset 0',exact:true}).locator('img')).toBeVisible();
   await expect(panel(page).getByRole('button',{name:'Asset 29',exact:true}).locator('img')).toHaveCount(0);
@@ -102,7 +106,7 @@ test('image gallery decodes only nearby authenticated thumbnails with bounded re
 });
 
 test('a gallery image opens directly, supports touch pinch and pan, and returns to its focused card',async({page})=>{
-  const image=await sampleImage(page);await page.setViewportSize({width:390,height:844});await setup(page,'en',100,{image});await page.getByRole('button',{name:'Results',exact:true}).click();await panel(page).getByRole('button',{name:/^Images \d/}).click();
+  const image=await sampleImage(page);await page.setViewportSize({width:390,height:844});await setup(page,'en',100,{image});await openResults(page);await panel(page).getByRole('button',{name:/^Images \d/}).click();
   const card=panel(page).getByRole('button',{name:'Inline image',exact:true});await expect(card.locator('img')).toBeVisible();await expect(panel(page).getByRole('button',{name:'Generated chart',exact:true}).locator('img')).toBeVisible();
   await page.screenshot({path:'docs/images/results-images.png',fullPage:true});await card.click();
   const viewer=page.locator('.image-viewer'),stage=viewer.locator('.image-viewer-stage');await expect(viewer.locator('img')).toBeVisible();
@@ -124,7 +128,7 @@ test('a gallery image opens directly, supports touch pinch and pan, and returns 
 
 for(const profile of [{width:320,height:640,language:'en',scale:130},{width:320,height:640,language:'ru',scale:130},{width:844,height:390,language:'en',scale:100}]){
   test(`Results fits ${profile.width}x${profile.height} ${profile.language} ${profile.scale}%`,async({page})=>{
-    await page.setViewportSize(profile);await setup(page,profile.language,profile.scale);await page.locator('.outputs-entry').click();
+    await page.setViewportSize(profile);await setup(page,profile.language,profile.scale);await openResults(page);
     await expect(panel(page).locator('.chat-output-row').first()).toBeVisible();
     const metrics=await panel(page).evaluate(element=>{const box=element.getBoundingClientRect();return{left:box.left,right:box.right,bottom:box.bottom,spill:element.scrollWidth-element.clientWidth,targets:[...element.querySelectorAll('button')].map(button=>button.getBoundingClientRect().height)};});
     expect(metrics.left).toBeGreaterThanOrEqual(0);expect(metrics.right).toBeLessThanOrEqual(profile.width);expect(metrics.bottom).toBeLessThanOrEqual(profile.height);expect(metrics.spill).toBeLessThanOrEqual(1);expect(metrics.targets.every(height=>height>=48)).toBeTruthy();
@@ -142,7 +146,7 @@ test('results scan every history page independently of the visible chat',async({
   offsets.push(Number(offset));if(offset==='100')await wait;
   return route.fulfill({json:{messages:offset==='0'?[{id:'old',role:'assistant',blocks:[{type:'text',text:'[Older report](old/report.md)'}]}]:[{id:'old-source',role:'user',blocks:[{type:'document',title:'Earlier source',source:{type:'text',text:'Archived input'}}]}],next:offset==='0'?100:null}});
  });
- await page.getByRole('button',{name:'Results',exact:true}).click();
+ await openResults(page);
  await expect(panel(page).getByText(/Searching the full history/)).toBeVisible();
  await expect(panel(page).getByRole('button',{name:/Older report/})).toBeVisible();release();
  await expect(panel(page).getByText(/Found in the full history/)).toBeVisible();

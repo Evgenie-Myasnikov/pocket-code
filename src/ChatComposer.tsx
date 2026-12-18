@@ -9,13 +9,15 @@ import {AttachmentTray,type DraftAttachment} from './AttachmentTray';
 import {t} from './i18n';
 import {ImproveTaskText,type ImproveScope} from './ImproveTaskText';
 import type {ProjectFolderPickerProps} from './ProjectFolderPicker';
-import {ComposerAttachButton} from './ComposerAttachButton';
+import {ComposerAttachButton,type CodexOptions} from './ComposerAttachButton';
+import {mediaAccept} from '../server/chat-media';
 import './composer-controls.css';
 
 /** A paste this long becomes a text attachment that can be put back into the message. */
 export const LONG_PASTE=10000;
 type Props={
   scopeKey?:string;modelAction?:ReactNode;
+  codex?:CodexOptions;
   improveScope?:ImproveScope;
   boardSelection?:BoardSelection|null;onRevealBoardSelection?(id:string):void;
   text:string;label:string;placeholder:string;disabled?:boolean;uploading:boolean;canSend:boolean;
@@ -41,7 +43,7 @@ function useShortScreen(){
 }
 
 /** Shared Windows/Android input. Resizing never changes the draft or selection. */
-export function ChatComposer({scopeKey,modelAction,improveScope,boardSelection,onRevealBoardSelection,text,label,placeholder,disabled,uploading,canSend,attachments,controls,projectPicker,usage,stopLabel,busy=false,stopping=false,mode='send',blockedReason,stopRetry=false,enterSends=false,keyHint=false,desktop=false,onText,onRemove,onFiles,onBoardImage,onRetry,onInsertText,onRecall,onSend,onStop}:Props){
+export function ChatComposer({codex,scopeKey,modelAction,improveScope,boardSelection,onRevealBoardSelection,text,label,placeholder,disabled,uploading,canSend,attachments,controls,projectPicker,usage,stopLabel,busy=false,stopping=false,mode='send',blockedReason,stopRetry=false,enterSends=false,keyHint=false,desktop=false,onText,onRemove,onFiles,onBoardImage,onRetry,onInsertText,onRecall,onSend,onStop}:Props){
   const input=useRef<HTMLTextAreaElement>(null),files=useRef<HTMLInputElement>(null),hadFocus=useRef(false),focusAtPress=useRef(false);
   const [wave,setWave]=useState<{id:number;x:number;y:number}|null>(null),waveSequence=useRef(0),wavePointer=useRef(0);
   const ripple=()=>{if(disabled||matchMedia('(prefers-reduced-motion: reduce), (forced-colors: active)').matches)return;const rect=input.current?.closest('.prompt-composer')?.getBoundingClientRect();if(rect?.width&&rect.height)setWave({id:++waveSequence.current,x:1+16/rect.width,y:1+16/rect.height});};
@@ -76,6 +78,8 @@ export function ChatComposer({scopeKey,modelAction,improveScope,boardSelection,o
     {wave&&<span key={wave.id} className="composer-border-wave" aria-hidden="true" style={{'--composer-wave-x':wave.x,'--composer-wave-y':wave.y} as CSSProperties} onAnimationEnd={()=>setWave(null)}/>}
     {dragging&&<div className="composer-drop-zone" aria-hidden="true">{t('Отпустите, чтобы прикрепить')}</div>}
     {boardSelection&&<BoardSelectionPreview selection={boardSelection} onReveal={onRevealBoardSelection}/>}
+    {codex?.tier&&<button type="button" className="attachment-summary" onClick={()=>codex.selectTier('')} disabled={busy}
+      aria-label={t('Вернуть обычную скорость')}>{codex.tiers?.find(item=>item.id===codex.tier)?.name} · {t('на один ход')} ×</button>}
     {attachments.length>0&&<AttachmentTray attachments={attachments} disabled={!!disabled} compact={short}
       onRemove={onRemove} onRetry={onRetry} onInsertText={onInsertText} focusDraft={()=>input.current?.focus({preventScroll:true})}/>}
     <div className="composer-input">
@@ -104,7 +108,8 @@ export function ChatComposer({scopeKey,modelAction,improveScope,boardSelection,o
     {blockedReason&&<p className="composer-hint composer-blocked" role="status">{blockedReason}</p>}
     <div className="composer-tools">
       <input hidden ref={files} type="file" multiple onChange={event=>{const incoming=Array.from(event.target.files||[]);event.target.value='';if(incoming.length)onFiles(incoming);}}/>
-      <ComposerAttachButton disabled={disabled} uploading={uploading} projectPicker={projectPicker} chooseFiles={()=>files.current?.click()}/>
+      <ComposerAttachButton disabled={disabled} uploading={uploading} projectPicker={projectPicker} codex={codex}
+        chooseFiles={media=>{if(files.current){files.current.accept=media?mediaAccept:'';files.current.click();}}}/>
       <div className="composer-models">{controls}</div>
       <div className="composer-actions">
         {modelAction}

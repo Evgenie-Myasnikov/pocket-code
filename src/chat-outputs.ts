@@ -1,7 +1,8 @@
 import {userAttachmentBlocks} from './user-attachments';
+import {mediaType} from '../server/chat-media';
 import type {Block,ChatMessage} from '../server/types';
 
-export type OutputCategory='images'|'documents'|'code'|'links'|'tools';
+export type OutputCategory='images'|'media'|'apps'|'documents'|'code'|'links'|'tools';
 export type OutputSource='results'|'sources';
 export type ChatOutput={id:string;messageId:string;source:OutputSource;category:OutputCategory;title:string;path?:string;href?:string;text?:string;language?:string;block?:Block};
 export const OUTPUT_LIMIT=800;
@@ -25,8 +26,14 @@ export function outputReference(value:string):{path?:string;href?:string}|null{
   if(/[\x00-\x1f\x7f]/.test(raw)||(!/[/\\]/.test(raw)&&!/[.]\w{1,12}$/.test(raw)))return null;
   return {path:raw};
 }
+export function previewCategory(file:string){
+  if(mediaType(file))return 'media';
+  if(/\.html?$|\/$/i.test(file))return 'apps';
+}
 function category(reference:{path?:string;href?:string},mime?:string):OutputCategory{
   const filename=reference.path||(reference.href?new URL(reference.href).pathname:'');
+  const preview=reference.path&&previewCategory(reference.path);
+  if(preview)return preview;
   if(/^image\/(png|jpeg|gif|webp)$/.test(mime||'')||imageExtensions.test(filename))return 'images';
   if(codeExtensions.test(filename))return 'code';
   if(mime?.startsWith('text/')||mime==='application/pdf'||documentExtensions.test(filename)||reference.path)return 'documents';
@@ -54,7 +61,7 @@ export function extractChatOutputs(messages:ChatMessage[],limit=OUTPUT_LIMIT):Ch
       if(seen.has(key))return;seen.add(key);output.push({...value,id:`${message.id}:${location}`,messageId:message.id});
     };
     const link=(url:string,title:string|undefined,source:OutputSource,location:string,mime?:string,forceImage=false)=>{
-      const ref=outputReference(url);if(ref)add({...ref,source,category:forceImage?'images':category(ref,mime),title:title?.trim()||name(ref)},location);
+      const ref=outputReference(url);if(ref)add({...ref,source,category:forceImage&&!previewCategory(ref.path||'')?'images':category(ref,mime),title:title?.trim()||name(ref)},location);
     };
     const markdown=(text:string,source:OutputSource,location:string)=>{
       if(output.length>=limit)return;
@@ -63,6 +70,9 @@ export function extractChatOutputs(messages:ChatMessage[],limit=OUTPUT_LIMIT):Ch
         const language=info.trim().split(/\s/)[0].slice(0,40);add({source,category:'code',title:language?`${language} code`:'Code',language,text:code.replace(/\n$/,'')},`${location}-code-${sequence++}`);return '';
       });
       const occupied:Array<[number,number]>=[];
+      for(const match of prose.matchAll(/`([^`\n]{1,4096})`/g)){
+        if(mediaType(match[1])||/\.html?$/i.test(match[1]))link(match[1],undefined,source,`${location}-file-${sequence++}`);
+      }
       const pattern=/!?\[([^\]\n]{0,500})\]\([ \t]*(<[^>\n]{1,4096}>|[^\s()]{1,4096}(?:\([^\s()]{0,2048}\)[^\s()]{0,2048})?)(?:[ \t]+["'][^\n]{0,500}?["'])?[ \t]*\)/g;
       for(const match of prose.matchAll(pattern)){occupied.push([match.index!,match.index!+match[0].length]);link(match[2],match[1],source,`${location}-link-${sequence++}`,undefined,match[0].startsWith('!'));}
       const references=new Map<string,string>();
@@ -109,7 +119,8 @@ export function extractChatOutputs(messages:ChatMessage[],limit=OUTPUT_LIMIT):Ch
         const input=record(block.input)||block,changes=Array.isArray(input.changes)?input.changes:[];
         for(const [index,rawChange] of changes.entries()){
           const change=record(rawChange),path=string(change?.path);if(!path)continue;const ref=outputReference(path);if(!ref)continue;
-          add({...ref,source:'results',category:'code',title:name(ref),text:string(change?.diff),language:'diff'},`${location}-change-${index}`);
+          const deleted=change?.kind==='delete'||record(change?.kind)?.type==='delete';
+          add({...ref,source:'results',category:deleted?'code':previewCategory(path)||'code',title:name(ref),text:string(change?.diff),language:'diff'},`${location}-change-${index}`);
         }
         return;
       }

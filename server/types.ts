@@ -46,7 +46,7 @@ export type JobView = {
   account?: string;
   id: string; cwd: string; sessionId?: string; status: 'running' | 'done' | 'error' | 'stopped';
   messages: ChatMessage[]; partial: string; approvals: Approval[]; error?: string;
-  errorCode?: 'codex_thread_busy';
+  errorCode?: 'codex_thread_busy' | 'codex_input_unavailable';
   cost?: number; startedAt: number; revision: number; baseMessageCount: number;
   jira?: { site: string; key: string; summary: string; url: string };
 };

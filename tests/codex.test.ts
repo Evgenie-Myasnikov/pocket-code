@@ -7,6 +7,7 @@ import path from 'node:path';
 import { CodexService } from '../server/codex.js';
 import {boardInstructions} from '../server/board-instructions.js';
 import { codexMessage } from '../server/codex-content.js';
+import { userAttachmentBlocks } from '../src/user-attachments';
 import { CODEX_THREAD_BUSY, CodexRequestError, type CodexRpc } from '../server/codex-rpc.js';
 
 class FakeRpc extends EventEmitter implements CodexRpc {
@@ -134,6 +135,68 @@ test('Codex status uses existing sign-in and exposes model capabilities without 
   assert.deepEqual(await service.status(), { available: true, authenticated: true, models: [{ id: 'test-model', name: 'Test model', reasoningEfforts: [], isDefault: false }] });
   assert.equal(rpc.requests[0].method, 'initialize');
   assert.deepEqual(rpc.requests.find(r => r.method === 'account/read')?.params, { refreshToken: false });
+});
+
+test('Codex sends video app mentions, local audio, speed and persistent effort on the right turn',async t=>{
+  const {root,service,rpc,input}=await setup(t);
+  const video=path.join(root,'screen recording.MP4'),audio=path.join(root,'sample.wav');
+  await writeFile(video,'synthetic');await writeFile(audio,'synthetic');
+  const tier={id:'priority',name:'Fast',description:'Higher usage'};
+  const model={model:'gpt-6.3-astra',inputModalities:['text','image','audio',null],serviceTiers:[tier,{id:'invalid tier'}],
+    supportedReasoningEfforts:[{reasoningEffort:'persistent'}]};
+  rpc.handler=(method,params)=>{
+    if(method==='model/list')return {data:[model]};
+    if(method==='thread/resume')return {thread:rpc.thread,model:model.model};
+    if(method==='mcpServerStatus/list'){
+      assert.equal(params.threadId,rpc.thread.id);assert.equal(params.connectorId,'connector_openai_video_tool');
+      return {data:[{name:'codex_apps',tools:{'video_understanding.get_metadata':{},'video_understanding.video_view':{}}}]};
+    }
+  };
+  const [choice]=(await service.status()).models;
+  assert.deepEqual(choice.inputModalities,['text','image','audio']);assert.deepEqual(choice.serviceTiers,[tier]);
+  const attachmentPaths=[video,audio],displayText='Find the change';
+  const text=displayText+'\n\nFiles attached by the user (read these local files as needed):\n'+attachmentPaths.map(file=>JSON.stringify(file)).join('\n');
+  service.start({...input,sessionId:rpc.thread.id,reasoningEffort:'persistent',serviceTier:'priority',attachmentPaths,text,displayText});
+  await until(()=>!!service.get(input.id).turnId);
+  await service.followup(input.id,{id:'more',text,displayText,attachmentPaths});
+  const start=rpc.requests.find(r=>r.method==='turn/start')!.params,steer=rpc.requests.find(r=>r.method==='turn/steer')!.params;
+  assert.equal(start.effort,'persistent');assert.equal(start.serviceTierForTurn,'priority');assert.equal(start.serviceTier,undefined);
+  assert.equal(steer.expectedTurnId,'turn-1');assert.deepEqual(steer.input,start.input);
+  assert.match(start.input[0].text,/\$video-understanding/);assert.ok(start.input[0].text.includes(JSON.stringify(video)));
+  assert.deepEqual(start.input.slice(1),[{type:'mention',name:'video-understanding',path:'app://connector_openai_video_tool'},{type:'localAudio',path:audio}]);
+  const saved=await codexMessage({type:'userMessage',id:'saved',content:start.input},[root]);
+  const blocks=userAttachmentBlocks(saved!.blocks);
+  assert.equal(blocks.length,3);assert.equal(blocks[0].text,displayText);
+  assert.deepEqual(new Set(blocks.slice(1).map(b=>b.attachmentPath)),new Set(attachmentPaths));
+  const remote=await codexMessage({type:'userMessage',id:'remote',content:[{type:'audio',url:'data:audio/wav;base64,AAAA'}]},[]);
+  assert.doesNotMatch(JSON.stringify(remote),/base64/);
+  const frames=await codexMessage({id:'sample',type:'mcpToolCall',server:'codex_apps',tool:'video_understanding.video_view',
+    arguments:{source_ref:'temporary'},result:{content:[{type:'image',mimeType:'image/png',data:'AAAA'}]}},[]);
+  assert.equal(frames?.blocks[0].type,'tool_use');
+  assert.doesNotMatch(JSON.stringify(frames),/temporary|AAAA/);
+});
+
+test('missing Codex media capabilities and unadvertised speed never start inference or steer a turn',async t=>{
+  const {root,outside,service,rpc,input}=await setup(t);
+  const video=path.join(root,'video.webm'),audio=path.join(root,'sample.mp3'),unshared=path.join(outside,'sample.mp3');
+  for(const file of [video,audio,unshared])await writeFile(file,'synthetic');
+  const model='fixture';
+  rpc.handler=method=>method==='model/list'?{data:[{model,inputModalities:['text','image']}]}:undefined;
+  for(const [id,extra,reason] of [
+    ['video',{attachmentPaths:[video]},/Video Understanding/],['audio',{attachmentPaths:[audio]},/audio input/],
+    ['speed',{serviceTier:'priority'},/speed/],['outside',{attachmentPaths:[unshared]},/папок/]
+  ] satisfies [string,{attachmentPaths?:string[];serviceTier?:string},RegExp][]){
+    service.start({...input,id,model,...extra});
+    await until(()=>service.get(id).status==='error');
+    assert.match(service.get(id).error||'',reason);
+    assert.equal(service.view(service.get(id)).errorCode,'codex_input_unavailable');
+    assert.deepEqual(service.get(id).messages,[]);
+  }
+  assert.equal(rpc.requests.some(r=>r.method==='turn/start'),false);
+  service.start({...input,model});
+  await until(()=>!!service.get(input.id).turnId);
+  await assert.rejects(service.followup(input.id,{id:'missing',text:'Listen',attachmentPaths:[audio]}),/audio input/);
+  assert.equal(rpc.requests.some(r=>r.method==='turn/steer'),false);
 });
 
 test('Codex choices omit Legacy, 6.2 Astra and 6.0 without hiding other variants or newer releases', async t => {

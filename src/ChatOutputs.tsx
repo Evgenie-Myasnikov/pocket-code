@@ -10,10 +10,17 @@ import type {ChatMessage} from '../server/types';
 import './chat-outputs.css';
 import {OutputImageCard,OutputImageViewer} from './OutputImage';
 import {thumbnailQueue} from './image-thumbnails';
+import {AppWindow,Film} from 'lucide-react';
+import {FilePreview} from './Files';
+import {projectChild,resultPath} from './project-path';
+import {RecordingPlayer} from './RecordingViewer';
+import {mediaType} from '../server/chat-media';
 
 type Props={provider?:string;sessionId?:string;connection:Connection;cwd:string;messages:ChatMessage[];onClose:()=>void;onLoadMore?:()=>void;hasMore?:boolean;loadingMore?:boolean;/** Shown in the PC window's side panel beside the chat: not a modal dialog. */docked?:boolean};
 type Artifact={name:string;mimeType:string;data?:string;text?:string};
 const words={
+  media:['Video and audio','Видео и аудио'],
+  apps:['Web apps','Веб-приложения'],
   title:['Results','Результаты'],close:['Back to chat','Вернуться в чат'],back:['All results','Все результаты'],
   results:['Agent','Агент'],sources:['Mine','Мои'],found:['Found in the full history','Найдено во всей истории'],searching:['Searching the full history','Ищем во всей истории'],interrupted:['Search interrupted','Поиск прерван'],all:['All','Всё'],
   images:['Images','Изображения'],documents:['Documents','Документы'],code:['Code','Код'],links:['Links','Ссылки'],tools:['Tools','Инструменты'],
@@ -28,8 +35,8 @@ const words={
   categories:['Filter results','Фильтр результатов'],scope:['Show agent results or your materials','Показывать результаты агента или ваши материалы'],
   image:['Image','Изображение'],document:['Document','Документ'],toolResult:['Tool result','Результат инструмента'],toolError:['Tool error','Ошибка инструмента'],
 } as const;
-const icons={images:Image,documents:FileText,code:Code2,links:Link,tools:Wrench};
-const categories=['all','images','documents','links'] as const;
+const icons={images:Image,media:Film,apps:AppWindow,documents:FileText,code:Code2,links:Link,tools:Wrench};
+const categories=['all','images','media','apps','documents','links'] as const;
 export function ChatOutputs(props:Props){return <OutputPanel key={`${props.connection.url}|${props.connection.token}|${props.cwd}`} {...props}/>;}
 function OutputPanel({connection,cwd,messages,onClose,onLoadMore,hasMore,loadingMore,provider='claude',sessionId,docked=false}:Props){
   const language=useLanguage(),label=(key:keyof typeof words)=>words[key][language==='ru'?1:0];
@@ -68,10 +75,15 @@ function OutputPanel({connection,cwd,messages,onClose,onLoadMore,hasMore,loading
 function OutputPreview({output,connection,cwd,label}:{output:ChatOutput;connection:Connection;cwd:string;label:(key:keyof typeof words)=>string}){
   const [artifact,setArtifact]=useState<Artifact|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(false),[loadFile,setLoadFile]=useState(!output.text),[attempt,setAttempt]=useState(0);
   useEffect(()=>{
-    let active=true;if(!output.path||!loadFile)return;setLoading(true);setError('');setArtifact(null);
+    let active=true;if(!output.path||!loadFile||output.category==='media'||output.category==='apps')return;setLoading(true);setError('');setArtifact(null);
     void request<Artifact>(connection,`/project-artifact?cwd=${encodeURIComponent(cwd)}&path=${encodeURIComponent(output.path)}`).then(value=>{if(active)setArtifact(value);}).catch(reason=>{if(active)setError(reason instanceof Error?reason.message:String(reason));}).finally(()=>{if(active)setLoading(false);});
     return()=>{active=false;};
   },[connection,cwd,output.path,loadFile,attempt]);
+  if(output.category==='media'&&output.path)return <RecordingPlayer connection={connection} cwd={cwd} path={output.path} title={output.title} video={mediaType(output.path)?.startsWith('video/')}/>;
+  if(output.category==='apps'&&output.path){
+    const relative=resultPath(cwd,output.path.replace(/\/$/,'/index.html'));
+    return relative?<FilePreview connection={connection} root={cwd} path={projectChild(cwd,relative)} scoped docked onClose={()=>{}}/>:<p>{label('missing')}</p>;
+  }
   if(loading)return <p role="status">{label('loading')}</p>;
   if(error)return <div className="chat-output-error" role="status"><p>{error}</p><button className="secondary" onClick={()=>setAttempt(value=>value+1)}><RefreshCw size={16}/>{label('retry')}</button></div>;
   const block=artifact?artifact.data?{type:artifact.mimeType.startsWith('image/')?'image':'document',title:artifact.name,source:{type:'base64',media_type:artifact.mimeType,data:artifact.data}}:null:output.block;

@@ -5,6 +5,7 @@ import {revealCharacters,useRevealTail} from './reveal-chars';
 import { Capacitor } from '@capacitor/core';
 import {Streamdown} from 'streamdown';
 import remarkGfm from 'remark-gfm';
+import {outputReference,previewCategory} from './chat-outputs';
 import {ChevronDown,Ellipsis,Lightbulb,WrapText,X} from 'lucide-react';
 import './transcript.css';
 import 'streamdown/styles.css';
@@ -140,6 +141,21 @@ const codeLanguage=(children:ReactNode)=>{const child=(Array.isArray(children)?c
 // Keep a single AST so character-reveal offsets remain global across paragraphs.
 const singleMarkdownBlock=(text:string)=>[text];
 
+// Local previews have their own controls below the answer. Render just the label
+// here so the web-link filter never has to navigate to a local file.
+type MarkdownNode={type:string;url?:string;alt?:string|null;value?:string;children?:MarkdownNode[]};
+const remarkPreviewLabels=()=>function visit(node:MarkdownNode){
+  if(node.url&&(node.type==='image'||node.type==='link')){
+    const file=outputReference(node.url)?.path;
+    if(file&&previewCategory(file)){
+      if(node.type==='image'){node.type='text';node.value=node.alt||file;}
+      else node.type='strong';
+      delete node.url;
+    }
+  }
+  node.children?.forEach(visit);
+};
+
 function MarkdownTable({children}:{children?:ReactNode}) {
   const viewport=useRef<HTMLDivElement>(null);
   const table=useRef<HTMLTableElement>(null);
@@ -183,7 +199,7 @@ export const Markdown=memo(function Markdown({text:written,streaming=false,anima
   // What arrives is written into the chat word by word over the window set in Appearance, even a block that arrives whole.
   const {text,pending}=useSmoothText(written,streaming,animateInitial);
   const live=streaming||pending,animate=live&&!reducedMotion();
-  return <div className="markdown"><Streamdown mode={live?"streaming":"static"} parseIncompleteMarkdown={live} parseMarkdownIntoBlocksFn={singleMarkdownBlock} skipHtml controls={false} animated={animate?streamAnimation:false} isAnimating={animate} remarkPlugins={[remarkGfm]} components={markdownElements}>{text}</Streamdown></div>;
+  return <div className="markdown"><Streamdown mode={live?"streaming":"static"} parseIncompleteMarkdown={live} parseMarkdownIntoBlocksFn={singleMarkdownBlock} skipHtml controls={false} animated={animate?streamAnimation:false} isAnimating={animate} remarkPlugins={[remarkGfm,remarkPreviewLabels]} components={markdownElements}>{text}</Streamdown></div>;
 });
 // Native <details> hides content visually but still mounts/parses all of it.
 // Long command output is materialized only while the user asks to inspect it.

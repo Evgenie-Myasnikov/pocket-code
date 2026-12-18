@@ -1,7 +1,8 @@
 import {useEffect,useRef,useState} from 'react';
 import {request} from './api';
 import {createPortal} from 'react-dom';
-import {ChevronDown,FileText,Folder,FolderOpen,GitCompareArrows,X} from 'lucide-react';
+import {ChevronDown,FileText,Folder,FolderOpen,GitCompareArrows,X,AppWindow,FileAudio,FileVideo,Play} from 'lucide-react';
+import {mediaType} from '../server/chat-media';
 import type {Connection} from './api';
 import {Files,FilePreview} from './Files';
 import {t,useLanguage} from './i18n';
@@ -38,9 +39,9 @@ function fileLabel(file:string,size:number|null|undefined,thumb?:React.ReactNode
 }
 export function TurnResult({changes,root,connection,onReview}:{changes:TurnChanges;root:string;connection:Connection;onReview?:(changes:TurnChanges)=>void}){
  const ru=useLanguage()==='ru',deleted=new Set(changes.deleted);
- const outputs=changes.files.filter(file=>!deleted.has(file)),folder=containingFolder(outputs);
+ const previews=changes.previews||[],outputs=changes.files.filter(file=>!deleted.has(file)),folder=containingFolder(previews.length?previews:outputs);
  const name=root.replace(/[\\/]+$/,'').split(/[\\/]/).pop()||root;
- const [expanded,setExpanded]=useState(false),[location,setLocation]=useState<{path:string;directory:boolean}|null>(null);
+ const [expanded,setExpanded]=useState(false),[location,setLocation]=useState<{path:string;directory:boolean;launch?:boolean}|null>(null);
  const [opening,setOpening]=useState(false),[folderError,setFolderError]=useState('');
  const dialog=useRef<HTMLElement|null>(null),sidePreview=useSidePreview(),[sizes,setSizes]=useState<Record<string,number|null>>({});
  useEffect(()=>{if(!expanded)return;let live=true;request<{sizes?:Record<string,number|null>}>(connection,'/file-sizes',{cwd:root,paths:changes.files.slice(0,500)}).then(value=>{if(live&&value?.sizes)setSizes(value.sizes);}).catch(()=>{});return()=>{live=false;};},[expanded,connection,root,changes.files.join('|')]);
@@ -62,18 +63,28 @@ export function TurnResult({changes,root,connection,onReview}:{changes:TurnChang
    <button type="button" aria-label={folderAction+' · '+path} title={folderAction} disabled={opening} onClick={()=>void openFolder(path)}>{ru?'Открыть':'Open'}</button>
  </div>;
  return <section className="turn-result" aria-label={ru?'Результат работы':'Turn result'}>
-   {outputs.length>0&&folderRow(ru?'Результат в':'Delivered to',folder||name,result,true)}
-   {(folder||!outputs.length)&&folderRow(ru?'Рабочая папка':'Working folder',name,root,!outputs.length)}
+   {previews.map(file=>{
+     const mime=mediaType(file),path=projectChild(root,file);
+     const Icon=!mime?AppWindow:mime.startsWith('audio/')?FileAudio:FileVideo;
+     return <div className="turn-result-location turn-preview" key={file}>
+       <Icon size={18}/><span title={file}><strong>{file.split('/').pop()}</strong></span>
+       <button type="button" title={file} onClick={()=>sidePreview?sidePreview(root,path,undefined,!mime):setLocation({path,directory:false,launch:!mime})}>
+         <Play size={14}/>{mime?t('Воспроизвести'):t('Запустить')}
+       </button>
+     </div>;
+   })}
+   {(outputs.length>0||previews.length>0)&&folderRow(ru?'Результат в':'Delivered to',folder||name,result,true)}
+   {(folder||!outputs.length&&!previews.length)&&folderRow(ru?'Рабочая папка':'Working folder',name,root,!outputs.length)}
    {folderError&&<p className="error-banner" role="alert">{folderError}</p>}
-   <div className="turn-result-tools">
+   {changes.files.length>0&&<div className="turn-result-tools">
      <button type="button" aria-expanded={expanded} onClick={()=>setExpanded(open=>!open)}><ChevronDown size={14} className="turn-result-chevron"/>{ru?'Файлов: '+changes.files.length:'Files: '+changes.files.length}</button>
      {!changes.countsUnknown&&(changes.added>0||changes.removed>0)&&<span className="turn-result-counts" title={ru?'Строки в операциях правки':'Lines in recorded edits'}><b>+{changes.added}</b> <b>−{changes.removed}</b></span>}
      {onReview&&<button type="button" className="turn-result-review" onClick={()=>onReview(changes)}><GitCompareArrows size={14}/>{ru?'Посмотреть diff':'View diff'}</button>}
-   </div>
+   </div>}
    {expanded&&<ul>{changes.files.map(file=><li key={file}>{deleted.has(file)?<span className="turn-result-deleted"><FileText size={14}/><span>{file}</span><small>{ru?'Удалён':'Deleted'}</small></span>:<button type="button" aria-label={file} onClick={()=>{const path=projectChild(root,file);if(sidePreview)sidePreview(root,path,changes.byFile?.[file]);else setLocation({path,directory:false});}}>{fileLabel(file,sizes[file],pictures.test(file)?<Thumbnail connection={connection} root={root} path={projectChild(root,file)}/>:undefined)}{(()=>{const own=changes.byFile?.[file];return own&&(own.added>0||own.removed>0)?<span className="turn-result-file-counts" aria-label={ru?`добавлено ${own.added}, удалено ${own.removed}`:`${own.added} added, ${own.removed} removed`}><b>+{own.added}</b> <b>−{own.removed}</b></span>:null;})()}</button>}</li>)}</ul>}
    {location&&createPortal(location.directory?<div className="modal-backdrop"><section ref={dialog} className="file-preview turn-result-browser" role="dialog" aria-modal="true" aria-label={ru?'Папка проекта':'Project folder'}>
      <header><strong>{ru?'Папка проекта':'Project folder'}</strong><button type="button" className="icon-button" aria-label={ru?'Закрыть':'Close'} onClick={()=>setLocation(null)}><X size={18}/></button></header>
      <Files connection={connection} root={root} initialDirectory={location.path} scoped/>
-   </section></div>:<FilePreview connection={connection} root={root} path={location.path} scoped onClose={()=>setLocation(null)}/>,document.body)}
+   </section></div>:<FilePreview connection={connection} root={root} path={location.path} launch={location.launch} scoped onClose={()=>setLocation(null)}/>,document.body)}
  </section>;
 }

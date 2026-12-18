@@ -41,7 +41,7 @@ export function useCodexEffort(models:EffortModel[]|undefined,model:string,provi
 }
 
 function label(value:string){
-  const names:Record<string,string>={none:'Без рассуждений',minimal:'Минимальная',low:'Низкая',medium:'Средняя',high:'Высокая',xhigh:'Очень высокая',max:'Максимальная',ultra:'Ультра'};
+  const names:Record<string,string>={none:'Без рассуждений',minimal:'Минимальная',low:'Низкая',medium:'Средняя',high:'Высокая',xhigh:'Очень высокая',max:'Максимальная',ultra:'Ультра',persistent:'Длительная работа'};
   return Object.hasOwn(names,value)?t(names[value]):value;
 }
 export function EffortPicker({value,options,defaultValue,onChange,disabled=false,provider='Codex',disabledHint}:ReturnType<typeof useCodexEffort>&{disabled?:boolean;provider?:string;disabledHint?:string}){
@@ -49,6 +49,6 @@ export function EffortPicker({value,options,defaultValue,onChange,disabled=false
   const name=t('Глубина рассуждений {0}',provider);
   return <select className="effort-picker" aria-label={name} title={disabled&&disabledHint?disabledHint:name} value={value||defaultValue||''} disabled={disabled} onChange={event=>onChange(event.target.value)}>
     {!defaultValue&&<option value="">{t('По умолчанию')}</option>}
-    {options.map(option=><option key={option} value={option}>{label(option)}</option>)}
+    {options.map(option=><option key={option} value={option} title={option==='persistent'?t('Продолжать работу над длительной задачей'):undefined}>{label(option)}</option>)}
   </select>;
 }

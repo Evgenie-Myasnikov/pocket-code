@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased (2026-12-18)
+
+### Features
+
+- Codex chats now support GPT-6.3 Astra recordings through Video Understanding and direct audio input, with catalog-based Persistent effort and one-turn Fast. Checked transfers handle recordings up to 512 MB. Drafts survive capability checks that reject a turn before submission (`server/codex-input.ts`, `server/media-transfer.ts`, `src/App.tsx`).
+  - To inspect delivered files without leaving the chat, turn results and Results now offer playback and sandboxed local HTML previews. The turn card opens the output folder. Improved narrow-screen composer controls and immediate message recall (`src/TurnResult.tsx`, `src/ChatOutputs.tsx`, `src/HtmlPreview.tsx`).
+  - Verified the TypeScript and Vite build, documentation, 117 targeted tests and 25 Edge scenarios including WebM, WAV, isolated HTML and both 320px layouts. Checked the installed Codex catalog and video tools, and inspected audio and turn options against a local test endpoint. Remote video analysis and installed Windows and Android apps remain unverified.
+
 ## [0.29.21](https://github.com/Evgenie-Myasnikov/pocket-code/compare/v0.29.20...v0.29.21) (2026-12-18)
 
 Published [0.29.21](https://github.com/Evgenie-Myasnikov/pocket-code/releases/tag/v0.29.21) from [feature/strata-like-ui](https://github.com/Evgenie-Myasnikov/pocket-code/tree/feature/strata-like-ui) at [33c2803](https://github.com/Evgenie-Myasnikov/pocket-code/commit/33c2803ca63834d2786b99f3a424c1f3c83c7dd7). Verified the release tag, unpacked Windows, host and Android packages, all four published SHA-256 digests and APK signer continuity with 0.29.20 (Android versionCode 176).

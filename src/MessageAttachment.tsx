@@ -8,6 +8,8 @@ import {ImageViewer} from './ImageViewer';
 import {imageBlob,thumbnailQueue} from './image-thumbnails';
 import {useModal} from './navigation';
 import {useLanguage} from './i18n';
+import {mediaType} from '../server/chat-media';
+import {RecordingButton} from './RecordingViewer';
 
 const thumbnails=thumbnailQueue(2);
 type Artifact={name:string;mimeType:string;data?:string;text?:string};
@@ -28,6 +30,7 @@ export function MessageAttachment({block,connection,cwd}:{block:Block;connection
   },[near,isImage,block.attachmentPath,block.source?.data,block.source?.url,block.source?.media_type,block.data,block.mimeType,connection?.url,connection?.token,cwd]);
   useEffect(()=>{if(!open)return;let active=true;setError('');setArtifact(null);if(block.attachmentPath&&!imageSource(block))void load().then(value=>{if(active)setArtifact(value);}).catch(reason=>{if(active)setError(reason.message);});return()=>{active=false;};},[open,block.attachmentPath,block.source?.data,block.source?.url,block.data,connection?.url,connection?.token,cwd]);
   const original=imageSource(block);
+  if(block.attachmentPath&&mediaType(block.attachmentPath))return <RecordingButton title={title} path={block.attachmentPath} connection={connection} cwd={cwd}/>;
   const full=(original?.startsWith('data:')||remoteAccepted?original:null)|| (artifact?imageSource({type:'image',data:artifact.data,mimeType:artifact.mimeType}):null);
   return <><button ref={ref} className={`message-attachment ${isImage?'message-attachment-image':''}`} aria-label={`${ru?'Открыть':'Open'} ${title}`} title={title} onClick={()=>setOpen(true)}>{isImage?thumb?<img src={thumb} alt=""/>:<ImageIcon size={24}/>:<><FileText size={24}/><span>{title}</span></>}</button>{open&&createPortal(isImage?<ImageViewer src={full||undefined} title={title} onClose={()=>setOpen(false)}><div className="image-viewer-message">{error?<p role="status">{error}</p>:block.source?.url?<button className="secondary" onClick={()=>setRemoteAccepted(true)}>{ru?'Загрузить внешнее изображение':'Load external image'}</button>:<p role="status">{ru?'Загрузка…':'Loading…'}</p>}</div></ImageViewer>:<AttachmentDocument title={title} onClose={()=>setOpen(false)}>{error?<p role="status">{error}</p>:artifact?.text!==undefined?<Markdown text={artifact.text}/>:artifact?<RichBlock block={{type:'document',title,source:{media_type:artifact.mimeType,data:artifact.data}}}/>:block.type==='document'?<RichBlock block={block}/>:<p role="status">{ru?'Загрузка…':'Loading…'}</p>}</AttachmentDocument>,document.body)}</>;
 }

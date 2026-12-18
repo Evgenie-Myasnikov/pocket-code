@@ -17,6 +17,8 @@
 .turn-result li span,.turn-result li button {font-family:var(--font-mono);font-size:.97em}
 .turn-result li button>svg:last-child,.turn-result-deleted small {margin-left:auto}.turn-result-deleted{color:var(--muted)}
 .turn-result-browser .files-panel {max-width:none;padding:1rem}
+.turn-result .turn-preview{background:var(--panel);border-bottom:1px solid var(--line)}
+.turn-result .turn-preview>button{color:var(--accent);white-space:nowrap}
 @media(pointer:coarse){.turn-result button,.turn-result li>button{min-height:44px}}
 
 /* File rows after the Strata list: type, name, folder; a row opens the file in the side panel on the PC. */
