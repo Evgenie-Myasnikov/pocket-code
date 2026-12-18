@@ -89,7 +89,7 @@ import { Review, Subagents, ChatOutputs, DocumentLibrary } from './lazy-panels';
 import type {ActivityFeed} from './ActivityList';
 import {useActivity} from './useActivity';
 import {useChatNotifications,useRunNotifications,type WatchedChat} from './chat-notifications';
-import {EffortPicker,useCodexEffort,type EffortModel} from './EffortPicker';
+import {EffortPicker,PersistentHint,useCodexEffort,type EffortModel} from './EffortPicker';
 
 
 import {extractChatOutputs} from './chat-outputs';
@@ -1617,7 +1617,9 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
         {Boolean(job?.pendingInputIds?.length)&&!job?.queued&&<p className="followup-status" role="status">{t(running?"Queued follow-ups: {0}":"Unprocessed follow-ups: {0}",job!.pendingInputIds!.length)}</p>}
         <div className="composer-area" hidden={planned||undefined}>{boardChat?.context&&<div className="board-context-chip">{boardChat.context.name}</div>}{plan&&!readingMode&&(running||plan.some(item=>item.status!=='completed'))&&<PlanBar items={plan}/>}
           {!readingMode&&<OutboxShelf items={outbox} busy={busy}/>}
-          {/* Only lost contact needs a notice here; action details stay in the transcript. */}
+          {!running&&codexEffort.persistent&&!readingMode&&!embedded?.pointChat&&<PersistentHint/>}
+          {running&&job&&!runUnknown&&!readingMode&&(job.codexPersistent||job.codexRestUntil!==undefined)&&
+            <RunningAction job={job} stopping={stopping}/>}
           {running&&job&&runUnknown&&!job.approvals.length&&!readingMode&&<RunningAction job={job} stopping={stopping} stopHint={Boolean(embedded)&&!runUnknown} lostAt={runUnknown?runLost??jobContact.current.at:undefined}/>}{!error&&liveConnection&&!demo&&!readingMode&&!job?.approvals.length&&provider!=='gemini'&&<LimitAlert provider={provider} onOpen={embedded?(embedded.onOpenSettings?()=>embedded.onOpenSettings!('providers'):undefined):()=>{setSettingsPage('usage');setTab('settings');setMobileChat(true);}}/>}{error &&<div className="error-banner" role="alert">{t(error)}{t(error)===t(budgetRangeMessage)&&(!embedded?<button className="text-button" onClick={()=>{setError('');setSettingsSubpage('access');setSettingsPage('workspace');setTab('settings');setMobileChat(true);}}>{t('Открыть настройки бюджета')}</button>:embedded.onOpenSettings?<button className="text-button" onClick={()=>{setError('');embedded.onOpenSettings!('providers');}}>{t('Открыть настройки бюджета')}</button>:null)}<button aria-label={t("Закрыть ошибку")} className="icon-button" onClick={() => setError('')}><X size={14} /></button></div>}
           {(rejectedDraft || job?.errorCode==='codex_thread_busy') && <div className="error-banner" role="alert">
             {!rejectedDraft?.inputUnavailable&&<p>{t(codexBusyMessage)}</p>}

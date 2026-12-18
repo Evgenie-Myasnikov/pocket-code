@@ -1,2 +1,18 @@
 .composer-tools .effort-picker{flex:0 1 8.5em;min-width:48px;max-width:32%;font-size:clamp(10px,calc(11px * var(--ui-scale,1)),15px);}
 @media(max-width:380px){.composer-tools .effort-picker{flex-basis:7em;max-width:30%;}}
+.composer-models .persistent-toggle{display:grid;place-items:center;flex:none;width:36px;height:36px;border:3px solid transparent;padding:0;border-radius:50%;background:transparent;color:var(--muted)}
+.composer-models .persistent-toggle:hover{color:var(--text);background:var(--surface)}
+.composer-models .persistent-toggle[aria-pressed=true]{background:var(--accent) padding-box;color:var(--accent-dark)}
+.persistent-hint{margin:0 var(--space-2) 6px;font-size:clamp(11px,calc(12px * var(--ui-scale,1)),15px);line-height:1.4;color:var(--muted)}
+.persistent-hint strong{color:var(--text);font-weight:var(--fw-medium)}
+@media(max-width:760px),(pointer:coarse){.composer-models .persistent-toggle{width:44px;height:44px;border-width:6px}}
+.prompt-composer[data-running] .persistent-toggle{display:none}
+.prompt-composer .composer-models:has(.persistent-toggle) select{overflow:hidden}
+@container(max-width:600px){
+  .prompt-composer .composer-models:has(.persistent-toggle) .effort-picker{flex:0 1 auto;max-width:43%}
+}
+@container(max-width:510px){
+  .prompt-composer:not([data-running]) .composer-tools:has(.persistent-toggle){grid-template-columns:44px 1fr}
+  .prompt-composer:not([data-running]) .composer-tools:has(.persistent-toggle) .composer-models{grid-row:1;grid-column:1/-1}
+  .prompt-composer:not([data-running]) .composer-tools:has(.persistent-toggle) .composer-actions{grid-column:2;justify-self:end}
+}

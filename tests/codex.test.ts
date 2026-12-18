@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { CodexService } from '../server/codex.js';
 import {boardInstructions} from '../server/board-instructions.js';
-import { codexMessage } from '../server/codex-content.js';
+import { codexMessage, isCodexMessage } from '../server/codex-content.js';
 import { userAttachmentBlocks } from '../src/user-attachments';
 import { CODEX_THREAD_BUSY, CodexRequestError, type CodexRpc } from '../server/codex-rpc.js';
 
@@ -135,6 +135,65 @@ test('Codex status uses existing sign-in and exposes model capabilities without 
   assert.deepEqual(await service.status(), { available: true, authenticated: true, models: [{ id: 'test-model', name: 'Test model', reasoningEfforts: [], isDefault: false }] });
   assert.equal(rpc.requests[0].method, 'initialize');
   assert.deepEqual(rpc.requests.find(r => r.method === 'account/read')?.params, { refreshToken: false });
+});
+
+test('Persistent keeps one interruptible turn across clock sleeps, steering and stop',async t=>{
+  const {service,rpc,input}=await setup(t);
+  const model='long-running';
+  rpc.handler=method=>method==='model/list'?{data:[{model,supportedReasoningEfforts:[{reasoningEffort:'persistent'}]}]}:undefined;
+  service.start({...input,model,reasoningEffort:'persistent',codexAccess:'ask'});
+  const job=service.get(input.id);
+  await until(()=>!!job.turnId);
+  const start=rpc.requests.find(r=>r.method==='turn/start')!.params;
+  assert.equal(start.effort,'persistent');
+  assert.equal(start.approvalPolicy,'on-request');
+  assert.equal(start.sandboxPolicy.type,'workspaceWrite');
+  assert.equal(service.view(job).codexPersistent,true);
+  const item={type:'sleep',id:'nap',durationMs:60_000};
+  const before=Date.now();
+  rpc.notification('item/started',{item});
+  await job.eventQueue;
+  const untilMs=service.view(job).codexRestUntil!;
+  assert.ok(untilMs>=before+item.durationMs && untilMs<=Date.now()+item.durationMs);
+  assert.equal(job.messages.length,1);
+  assert.equal(isCodexMessage(item),false);
+  assert.equal(await codexMessage(item,[]),null);
+  rpc.notification('item/completed',{item:{...item,id:'previous'}});
+  await job.eventQueue;
+  assert.equal(service.view(job).codexRestUntil,untilMs);
+  await service.followup(input.id,{id:'steer',text:'Check the example now'});
+  assert.equal(rpc.requests.filter(r=>r.method==='turn/start').length,1);
+  assert.equal(rpc.requests.find(r=>r.method==='turn/steer')!.params.expectedTurnId,'turn-1');
+  rpc.notification('item/completed',{item});
+  await job.eventQueue;
+  assert.equal(service.view(job).codexRestUntil,undefined);
+  assert.equal(service.view(job).codexPersistent,true);
+  rpc.notification('item/started',{item:{...item,id:'next'}});
+  await job.eventQueue;
+  service.stop(input.id);
+  await until(()=>job.status==='stopped');
+  assert.equal(service.view(job).codexRestUntil,undefined);
+  assert.equal(service.view(job).codexPersistent,undefined);
+  assert.equal(rpc.requests.filter(r=>r.method==='turn/interrupt').length,1);
+});
+
+test('Codex retains a day-long turn and ages its result from completion',async t=>{
+  const {service,rpc,input}=await setup(t);
+  t.mock.timers.enable({apis:['Date'],now:Date.now()});
+  service.start(input);
+  await until(()=>!!service.get(input.id).turnId);
+  const day=86_400_000;
+  t.mock.timers.tick(day+1);
+  service.trimCompleted();
+  assert.equal(service.get(input.id).status,'running');
+  assert.equal(service.reconnectWhenIdle(),false);
+  rpc.notification('turn/completed',{turn:{id:'turn-1',status:'completed'}});
+  await until(()=>service.get(input.id).status==='done');
+  service.trimCompleted();
+  assert.equal(service.get(input.id).status,'done');
+  t.mock.timers.tick(day+1);
+  service.trimCompleted();
+  assert.deepEqual(service.list(),[]);
 });
 
 test('Codex sends video app mentions, local audio, speed and persistent effort on the right turn',async t=>{

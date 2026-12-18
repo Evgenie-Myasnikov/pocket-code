@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.29.23 (Unreleased)
+
+### Features
+
+- Codex chats offer an ∞ shortcut for models that advertise Persistent, explain the usage impact and show elapsed time and interruptible waits. A day-long run could lose its recent result immediately, so the host now ages results from completion (`src/EffortPicker.tsx`, `src/RunningAction.tsx`, `server/codex.ts`).
+  - Codex 0.179.0 with a local test endpoint confirmed a 24-hour deadline, automatic wake-up and steering during a wait. The build, documentation, board validation, 76 targeted tests and 15 final Edge scenarios passed. The retention regression reproduced before the fix with simulated time.
+  - Seven separate access tests also fail on the unchanged source at the old provider selector. HTML preview passed on rerun after intermittent failures. A full day of remote inference and physical Android remain unverified.
+
 ## [0.29.22](https://github.com/Evgenie-Myasnikov/pocket-code/compare/v0.29.21...v0.29.22) (2026-12-18)
 
 Published [0.29.22](https://github.com/Evgenie-Myasnikov/pocket-code/releases/tag/v0.29.22) from [feature/strata-like-ui](https://github.com/Evgenie-Myasnikov/pocket-code/tree/feature/strata-like-ui) at [d0b0e34](https://github.com/Evgenie-Myasnikov/pocket-code/commit/d0b0e34798b97f294318d65f76a192827448bc21). Verified the release tag, unpacked Windows, host and Android packages, all four published SHA-256 digests and APK signer continuity with 0.29.21 (Android versionCode 177).

@@ -41,11 +41,19 @@ An existing Desktop conversation can be readable while another process owns its 
 
 The question-mark control explains the setting. Changing access applies to subsequent work, not an already running turn. Jira reviewer/QA workflows retain their read-only behavior.
 
+### Persistent mode (0.29.23)
+
+Select **Codex → GPT-6.3 Astra** and press **∞** beside reasoning effort. You can also select **Persistent** from the effort list (**Длительная работа** in the Russian interface of 0.29.22). Only models that advertise this setting offer it. The choice is saved per model on this device. Press **∞** again to switch back or pick another effort.
+
+Describe the outcome, how to verify it and when to stop. The installed Codex runtime can give a task up to 24 hours and can finish earlier. Usage limits may be reached sooner. Keep the PC awake with the host running. Access rules and approvals still apply.
+
+While the task runs, the chat shows **∞ Persistent** and elapsed time. **Resting until** shows when Codex expects to resume a check. You can send more instructions during the wait or press Stop. A lost connection shows an unknown status. See [OpenAI’s guide to long-running work](https://learn.chatgpt.com/docs/long-running-work?surface=app).
+
 ### Recordings and interactive results (0.29.22)
 
 Select a compatible model such as GPT-6.3 Astra and choose **+ → Video and audio**. Open a recording to check it before sending. Pocket Code transfers MP4, WebM and supported audio files in chunks up to 512 MB per recording. Codex needs Video Understanding enabled for video analysis. Audio goes to models that advertise audio input. The provider may impose additional limits.
 
-When offered by Codex, **Persistent** is a reasoning effort and **Fast** applies to one turn. Check the usage notice before selecting Fast.
+When offered by Codex, **Fast** applies to one turn. Check the usage notice before selecting Fast.
 
 Ask the agent to save the output in the project and include a Markdown link to a file such as `demo/movie.mp4` or `demo/index.html`. Choose **Play**, **Start** or **Open** under the answer. **Results** also lists recordings and web apps. A folder link ending in `/` opens its `index.html`. Start previews local HTML with directly referenced scripts, styles and images from that folder or its subfolders. External dependencies, shell commands and development servers are outside the preview. On Android with the native bridge, scripts stay disabled.
 

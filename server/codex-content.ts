@@ -43,6 +43,7 @@ function outputBlocks(content: unknown): Block[] {
 /** Only the model's public reasoning summary is displayed, never internal reasoning content. */
 export function isCodexMessage(item: any): boolean {
   if (!item || typeof item.id !== 'string') return false;
+  if (item.type === 'sleep') return false; // Live status only, including in history pagination.
   if (item.type === 'reasoning') return Boolean(item.summary?.length);
   if (item.type === 'collabAgentToolCall' || item.type === 'subAgentActivity') return codexAgents(item).length > 0;
   return true;
@@ -51,6 +52,7 @@ export async function codexMessage(item: any, roots: string[], live = false): Pr
   if (!item || typeof item.id !== 'string') return null;
   let blocks: Block[] = [], role: ChatMessage['role'] = 'assistant';
   switch (item.type) {
+    case 'sleep': return null;
     case 'collabAgentToolCall': case 'subAgentActivity':
       blocks = codexAgents(item, live).map(agent => ({ type: 'subagent', agent }));
       if (!blocks.length) return null;

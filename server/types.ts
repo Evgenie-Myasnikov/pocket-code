@@ -22,6 +22,10 @@ export type GenerationMetrics={outputTokens?:number;outputTokensPerSecond?:numbe
   estimatedTokens?:number};
 export type JobView = {
   taskChat?:boolean;
+  /** The active Codex turn, independent of the model preference on a connected device. */
+  codexPersistent?: boolean;
+  /** Expected end of an interruptible clock.sleep, cleared by the provider's completion event. */
+  codexRestUntil?: number;
   generation?:GenerationMetrics;
   writePreviews?:WritePreview[];
   reasoningPreviews?:ChatMessage[];
