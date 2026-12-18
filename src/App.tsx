@@ -142,7 +142,7 @@ const budgetRangeMessage='Лимит стоимости запроса вне д
 /** A failure that only says the PC cannot be reached; the connection status line already tells it, so screens do not repeat it. */
 const connectivityError=(error:unknown)=>{const problem=(error as {problem?:string}|null)?.problem;return problem==='unreachable'||problem==='tls'||problem==='cleartext'||hostDown(getReachability());};
 const basename = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() || p;
-export type EmbeddedChat={hostOnline?:boolean;pointChat?:{id:string;boardId:string;account:string;model?:string;modelAction:React.ReactNode;onAccepted(job:JobView,summary:string):void};taskDrawer?:HTMLElement;tasksPage?:{initialId?:string;initialRoot?:string;project?:string};onTaskProject?(root:string):void;/** Shown as a provider picker inside a new chat; the host switches provider and keeps the new chat. */onProvider?(value:WorkspaceProvider):void;/** Rules and changelog of the chat's folder open in the host window. */onDocuments?(kind:'rules'|'changelog',root:string):void;/** Opens a section of the PC window's Settings (Providers holds API connections and the local model). */onOpenSettings?(section:'providers'):void;onOpenTasks?(initialId?:string,owner?:MarkdownChainScope):void;onTaskDraft?(root:string,prompt?:string):void;taskDraft?:{root:string;prompt:string};onTaskDraftUsed?():void;draftStore?:Map<string,Map<string,ChatDraft>>;onTaskProvider?(provider:WorkspaceProvider):void;activity?:ActivityFeed;visible?:boolean;connection:Connection;provider:WorkspaceProvider;session?:Session;cwd:string;jobId?:string;boardSelection?:BoardSelection|null;boardChat?:BoardChat;draft?:string;onBoard?(target:BoardNoticeTarget):void;onRevealBoardSelection?(target:BoardRevealTarget):void;onCreated?(session:Session,job:JobView):void;onNewBoardChat?(target:BoardChat):void;onBack():void};
+export type EmbeddedChat={hostOnline?:boolean;pointChat?:{id:string;boardId:string;account:string;model?:string;modelAction:React.ReactNode;resetModel():void;onAccepted(job:JobView,summary:string):void};taskDrawer?:HTMLElement;tasksPage?:{initialId?:string;initialRoot?:string;project?:string};onTaskProject?(root:string):void;/** Shown as a provider picker inside a new chat; the host switches provider and keeps the new chat. */onProvider?(value:WorkspaceProvider):void;/** Rules and changelog of the chat's folder open in the host window. */onDocuments?(kind:'rules'|'changelog',root:string):void;/** Opens a section of the PC window's Settings (Providers holds API connections and the local model). */onOpenSettings?(section:'providers'):void;onOpenTasks?(initialId?:string,owner?:MarkdownChainScope):void;onTaskDraft?(root:string,prompt?:string):void;taskDraft?:{root:string;prompt:string};onTaskDraftUsed?():void;draftStore?:Map<string,Map<string,ChatDraft>>;onTaskProvider?(provider:WorkspaceProvider):void;activity?:ActivityFeed;visible?:boolean;connection:Connection;provider:WorkspaceProvider;session?:Session;cwd:string;jobId?:string;boardSelection?:BoardSelection|null;boardChat?:BoardChat;draft?:string;onBoard?(target:BoardNoticeTarget):void;onRevealBoardSelection?(target:BoardRevealTarget):void;onCreated?(session:Session,job:JobView):void;onNewBoardChat?(target:BoardChat):void;onBack():void};
 function focusLatestMessage(transcript: HTMLElement) {
   const latest = transcript.querySelector<HTMLElement>('.conversation-inner > article.message:last-of-type');
   const target = latest ?? transcript.querySelector<HTMLElement>('.conversation-inner');
@@ -795,7 +795,12 @@ function WorkspaceApp({onDisconnect,embedded}: {onDisconnect():void;embedded?:Em
     const stop=startVisiblePoll(refreshProjects,15000,true,document,hostGate(connection.url));
     return () => { cancelled = true;stop(); };
   }, [connection, health, hostOnline, demo]);
-  useEffect(()=>{if(provider!=='claude' && model && providerInfo?.models?.length && !providerInfo.models.some(item=>item.id===model))setModel('');},[provider,providerInfo?.models,model]);
+  useEffect(()=>{
+    if(provider==='claude'||!model||!providerInfo?.models?.length||providerInfo.models.some(item=>item.id===model))return;
+    // A board chat owns its saved choice separately from the normal chat preferences.
+    if(provider==='codex'&&embedded?.pointChat?.model)embedded.pointChat.resetModel();
+    else setModel('');
+  },[provider,providerInfo?.models,model,embedded?.pointChat?.id]);
   useEffect(()=>{
     if(!cacheScope||demo)return;
     const cached=readChatCache<Session[]>(cacheScope,provider,'sessions');

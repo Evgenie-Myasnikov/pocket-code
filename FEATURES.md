@@ -42,7 +42,7 @@ The standard Windows launcher currently requires Claude or Codex detection. Copi
 ## Boundaries that matter
 
 - The PC must remain awake and reachable. Cached chat content is not a complete offline archive.
-- The host blocks overlapping project writers across its agents. Up to three jobs per provider can run in separate folders; automatic worktree creation is not implemented.
+- Pocket Code sets no limit on the number of Codex chats running at once. Each chat accepts one active turn. Claude, Copilot and Gemini each allow up to three simultaneous jobs.
 - Codex Desktop can retain a writer lock even while idle. Pocket Code does not remove locks or terminate Desktop to take a chat.
 - Results indexes recognized materials in available messages. It does not list every file on the disk or guarantee native rendering of Office/interactive artifacts.
 - Review includes all selected-project Git edits, including edits outside the conversation. It is not a per-turn snapshot or a PR approval; the turn chip only filters Review to the paths that turn edited.

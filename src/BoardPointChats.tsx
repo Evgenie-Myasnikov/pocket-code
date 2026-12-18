@@ -63,7 +63,9 @@ export function BoardPointChats({connection,board,chats,patch,remove}:{connectio
   useEffect(()=>{let active=true;request<{executors?:Executor[]}>(connection,'/task-text/plan/providers').then(data=>{if(active)setExecutors((Array.isArray(data?.executors)?data.executors:[]).filter(item=>item&&typeof item.label==='string'&&typeof item.provider==='string'));}).catch(()=>{});return()=>{active=false;};},[connection.url,connection.token,connection.desktop]);
   function openMenu(chat:PointChat,button:HTMLElement){
     const box=button.getBoundingClientRect(),select=modelSelect(chat.id);
-    const models=select&&!select.disabled?[...select.options].filter(option=>option.value!=='__custom__'&&!option.disabled&&!option.textContent?.includes('…')).map(option=>({value:option.value,label:option.textContent||option.value,current:option.value===select.value})):[];
+    const models=select&&!select.disabled?[...select.options].filter(option=>option.value!=='__custom__'&&!option.disabled&&!option.textContent?.includes('…')).map(option=>({
+      value:option.value,label:chat.provider==='codex'&&!option.value?l('Default','По умолчанию'):option.textContent||option.value,current:option.value===select.value
+    })):[];
     setMenu({chat,x:box.left,y:box.top-8,models});
   }
   const menuItems:CardAction[]=!menu?[]:[
@@ -78,6 +80,7 @@ export function BoardPointChats({connection,board,chats,patch,remove}:{connectio
     if(chat.collapsed)return <button key={chat.id} type="button" className="board-point-pin" style={{left,top}} title={label} aria-label={l('Open chat: ','Открыть чат: ')+label} onClick={()=>patch(chat.id,{collapsed:false})}><MessageSquare size={15} aria-hidden="true"/>{cards.length>0&&<span>{cards.length}</span>}</button>;
     const pointChat:NonNullable<EmbeddedChatOptions['pointChat']>={
       model:chat.model,id:chat.id,boardId:board.id,account:chat.session?.account??chat.account??'',
+      resetModel:()=>patch(chat.id,{model:''}),
       modelAction:<button type="button" className="board-point-model" aria-haspopup="menu" aria-label={l('Provider and model','Провайдер и модель')} title={[l('Provider and model','Провайдер и модель'),chat.model].filter(Boolean).join(' · ')} onClick={event=>openMenu(chat,event.currentTarget)}><SlidersHorizontal size={15}/></button>,
       onAccepted(job,summary){
         patch(chat.id,{jobId:job.id,session:{sessionId:job.sessionId||'pending-'+job.id,

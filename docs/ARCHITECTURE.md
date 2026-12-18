@@ -37,7 +37,7 @@ Device navigation and pairing errors are separate from transcript scope: acquiri
 
 Provider metadata reads are bounded and cached. Claude catalog discovery starts metadata-only initialization, sends no user prompt, coalesces concurrent reads per directory and closes its SDK process on success, error or timeout. Aliases are fallback capabilities, not a claim that authentication/model access succeeded.
 
-Only one writer may operate in overlapping directories; different non-overlapping projects have per-provider job limits. Resuming history also respects provider writer ownership. Follow-up IDs and retained jobs prevent accidental duplicates; a network retry must not launch a second operation.
+The host allows one active turn per chat. Codex admits independent chats without a concurrency cap and counts only completed jobs toward its result cache limit. Claude, Copilot and Gemini each cap active jobs at three. Task runs also check for writers in overlapping directories. Follow-up IDs and retained jobs prevent duplicate operations on network retries.
 
 Task runs create managed Git worktrees from a pinned commit. Only verified, registered
 worktree paths expand provider/file roots; removing the source project removes access.

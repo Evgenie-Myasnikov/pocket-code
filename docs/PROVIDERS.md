@@ -27,7 +27,7 @@ When a connector operates through the existing Claude CLI path, it can consume C
 
 ## Codex
 
-Sign in to Codex on the PC and select **Codex**. Models and reasoning-effort choices come from the installed runtime. Effort is remembered per model and applies to the next message; availability can change with the runtime and model.
+Sign in to Codex on the PC and select **Codex**. Models and reasoning-effort choices come from the installed runtime. The picker hides models marked Legacy, GPT-6.2-Astra and the GPT-6.0 family (including IDs such as `gpt-6-astra`). Effort is remembered per model and applies to the next message.
 
 An existing Desktop conversation can be readable while another process owns its writer lock. Finish its desktop work and release the conversation before continuing it from the phone. Pocket Code does not remove lock files or close Desktop for you. A rejected message remains recoverable and is not silently resent.
 
@@ -66,4 +66,4 @@ The usage screen shows reported windows and reset times for Claude/Codex. The sm
 
 **Since 0.26.6:** out-of-range percentages are rejected rather than clamped; failed refreshes and snapshots older than two minutes do not display an apparently current allowance. The ring is account quota, not conversation context capacity. Open it for separate reported windows and reset times. Real-account availability still depends on the installed runtime and login.
 
-Each provider can run up to three Pocket Code jobs simultaneously in different non-overlapping project folders. The host prevents overlapping project writers, including across providers. Different Git branches in the same folder are not isolated. Separate existing worktrees can be selected as separate folders; automatic creation/merging of worktrees is not implemented. Each chat has its own stop action. Provider service limits can be lower than the app's concurrency cap.
+Pocket Code sets no concurrency cap on separate Codex chats. Each chat accepts one active turn and has its own stop action. Provider limits and available PC resources still apply. Claude, Copilot and Gemini each allow up to three simultaneous jobs. Use separate worktrees to isolate file edits.

@@ -136,6 +136,22 @@ test('Codex status uses existing sign-in and exposes model capabilities without 
   assert.deepEqual(rpc.requests.find(r => r.method === 'account/read')?.params, { refreshToken: false });
 });
 
+test('Codex choices omit Legacy, 6.2 Astra and 6.0 without hiding other variants or newer releases', async t => {
+  const {service,rpc}=await setup(t);
+  rpc.handler=method=>method==='model/list'?{data:[
+    {model:'gpt-6.3-astra',isDefault:true,defaultReasoningEffort:'high',supportedReasoningEfforts:[{reasoningEffort:'high'}]},
+    {model:'gpt-6.2-astra'}, {model:'gpt-6.2-sol'}, {model:'gpt-6.1-terra'}, {model:'gpt-6.1-sol'},
+    {model:'gpt-6'}, {model:'gpt-6-astra'}, {model:'gpt-6-sol'}, {model:'gpt-6-luna'},
+    {model:'gpt-6.0'}, {model:'gpt-6.0-astra'}, {model:'gpt-6.10-astra'},
+    {model:'gpt-5.6-luna',description:'Legacy fast model'}, {model:'old',displayName:'Old (Legacy)'},
+    {model:'hidden',hidden:true}
+  ]}:undefined;
+  const {models}=await service.status();
+  assert.deepEqual(models.map(model=>model.id),['gpt-6.3-astra','gpt-6.2-sol','gpt-6.1-terra','gpt-6.1-sol','gpt-6.10-astra']);
+  assert.equal(models[0].isDefault,true);
+  assert.equal(models[0].defaultReasoningEffort,'high');
+});
+
 test('Codex effort choices come from the current model catalog, including new levels', async t => {
   const { rpc, service } = await setup(t);
   rpc.handler = method => method === 'model/list' ? { data: [{ model: 'test-model', displayName: 'Test model', isDefault: true, defaultReasoningEffort: 'low',
@@ -161,6 +177,16 @@ test('Codex forwards supported effort for new and resumed chats and omits an uns
   service.start(input);await until(()=>rpc.requests.some(request=>request.method==='turn/start'));
   assert.ok(!('effort' in rpc.requests.find(request=>request.method==='turn/start')!.params));
   assert.ok(!rpc.requests.some(request=>request.method==='model/list'),'unchanged clients do not need catalog validation');
+});
+
+test('Codex still checks the provider effort for a model saved before it left the picker',async t=>{
+  const {rpc,service,input}=await setup(t);
+  const model='gpt-6.2-astra';
+  rpc.handler=method=>method==='model/list'?{data:[{model,supportedReasoningEfforts:[{reasoningEffort:'high'}]}]}:undefined;
+  assert.deepEqual((await service.status()).models,[]);
+  service.start({...input,model,reasoningEffort:'high'});
+  await until(()=>!!service.get(input.id).turnId);
+  assert.equal(rpc.requests.find(request=>request.method==='turn/start')!.params.effort,'high');
 });
 
 test('Codex validates effort against the effective resumed model before starting inference', async t => {
@@ -352,6 +378,31 @@ test('Codex permits independent chats in a project and blocks a second writer to
  assert.equal(service.list().filter(job=>job.status==='running').length,2);
  assert.notEqual(service.get(input.id).sessionId,service.get(second.id).sessionId);
  assert.throws(()=>service.start({...input,id:'duplicate-history',sessionId:service.get(input.id).sessionId}),/already running/);
+});
+
+test('Codex admits independent chats past both former limits and retains a stopped job for retries',async t=>{
+  const {rpc,service,input}=await setup(t);
+  let serial=0;
+  rpc.handler=(method,params)=>method==='thread/start'?{thread:{...rpc.thread,id:`parallel-${++serial}`}}:
+    method==='turn/start'?{turn:{id:`turn-${params.threadId}`,status:'inProgress'}}:undefined;
+  const requests=Array.from({length:101},(_,i)=>({...input,id:'job-'+i}));
+  for(const request of requests)service.start(request);
+  await until(()=>requests.every(request=>!!service.get(request.id).turnId));
+  assert.equal(new Set(service.list().map(job=>job.sessionId)).size,101);
+  assert.equal(service.list().filter(job=>job.status==='running').length,101);
+  service.stop(input.id);
+  await until(()=>service.get(input.id).status==='stopped');
+  service.start({...input,id:'another'});
+  await until(()=>!!service.get('another').turnId);
+  assert.equal(service.start(input).status,'stopped');
+  assert.equal(service.list().filter(job=>job.status==='running').length,101);
+  assert.equal(rpc.requests.filter(r=>r.method==='turn/interrupt').length,1);
+  assert.equal(rpc.requests.filter(r=>r.method==='turn/start').length,102);
+  for(const request of requests)service.stop(request.id);
+  await until(()=>requests.every(request=>service.get(request.id).status==='stopped'));
+  service.trimCompleted();
+  assert.equal(service.list().filter(job=>job.status==='stopped').length,90);
+  assert.equal(service.get('another').status,'running');
 });
 
 test('Codex stop during turn/start waits for its ID before interrupting and releasing the history', async t => {

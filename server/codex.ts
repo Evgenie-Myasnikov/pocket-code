@@ -383,17 +383,23 @@ export class CodexService {
   list() { return [...this.jobs.values()].map(job => ({ ...this.view(job), messages: [], partial: '', writePreviews:undefined })); }
   get(id: string) { const job = this.jobs.get(id); if (!job) throw new HttpError(404, 'Codex job not found. Reopen the saved chat.'); return job; }
   trimCompleted() {
-    for (const job of [...this.jobs.values()].filter(j => j.status !== 'running').sort((a, b) => a.startedAt - b.startedAt)) {
-      if (this.jobs.size < 90) break; this.jobs.delete(job.id);
+    // Active chats must never consume the space reserved for recent results and retries.
+    const cutoff = Date.now() - 86400000;
+    const completed: CodexJob[] = [];
+    for (const job of this.jobs.values()) {
+      if (job.status === 'running') continue;
+      if (job.startedAt < cutoff) this.jobs.delete(job.id);
+      else completed.push(job);
     }
+    if (completed.length < 100) return;
+    completed.sort((a, b) => a.startedAt - b.startedAt);
+    for (const job of completed.slice(0, -90)) this.jobs.delete(job.id);
   }
   start(input: StartInput): JobView {
     const existing = this.jobs.get(input.id); if (existing) return this.view(existing);
-    for (const [id, job] of this.jobs) if (job.status !== 'running' && Date.now() - job.startedAt > 86400000) this.jobs.delete(id);
-    if (this.jobs.size >= 100) this.trimCompleted();
-    if ([...this.jobs.values()].some(job => job.status === 'running' && input.sessionId && job.sessionId === input.sessionId))
+    this.trimCompleted();
+    if (input.sessionId && this.hasRunningJob(input.sessionId))
       throw new HttpError(409, 'This Codex chat is already running. Send a follow-up to its active turn.');
-    if ([...this.jobs.values()].filter(job => job.status === 'running').length >= 3 || this.jobs.size >= 100) throw new HttpError(429, 'Too many Codex jobs. Finish an existing task first.');
     const job: CodexJob = { id: input.id, cwd: input.cwd, sessionId: input.sessionId, provider: 'codex', status: 'running',
       messages: [{ id: randomUUID(), role: 'user', blocks: userInputBlocks(input) }],
       partial: '', approvals: [], startedAt: Date.now(), revision: 0, baseMessageCount: input.baseMessageCount || 0, jira: input.jira,
@@ -430,7 +436,7 @@ export class CodexService {
       if(this.earlyThreads.delete(session.thread.id))this.recordEvent?.(job,'thread/started');
       if (job.cancelled) return;
       if (input.reasoningEffort) {
-        const catalog = codexModels((await rpc.request('model/list', { includeHidden: false, limit: 100 })).data);
+        const catalog = codexModels((await rpc.request('model/list', { includeHidden: false, limit: 100 })).data, 'validation');
         const effectiveModel = input.model || session.model;
         const model = catalog.find(candidate => candidate.id === effectiveModel);
         if (!model?.reasoningEfforts.includes(input.reasoningEffort)) throw new HttpError(400, 'This reasoning effort is unavailable for the selected Codex model. Refresh the models and choose another effort.');

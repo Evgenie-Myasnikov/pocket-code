@@ -69,6 +69,38 @@ test('the board has no side chat: a chat starts at a point, attaches the nearest
   await expect(chat).toHaveCount(0);await expect(pin).toHaveCount(0);
 });
 
+test('a saved Codex model removed from the catalog stays out of the board chat and its next turn',async({page})=>{
+  await page.addInitScript(()=>{
+    (window as any).testProviders=[{id:'claude',available:true},{id:'codex',available:true,authenticated:true,models:[
+      {id:'current',name:'Current',isDefault:true,reasoningEfforts:['high'],defaultReasoningEffort:'high'},
+      {id:'gpt-6.2-astra',name:'Earlier'}
+    ]}];
+  });
+  await openBoard(page);
+  await page.locator('.react-flow__pane').click({button:'right',position:{x:420,y:150}});
+  await page.getByRole('menuitem',{name:'Chat here',exact:true}).click();
+  const chat=page.getByRole('region',{name:'Chat on the board'});
+  const menu=chat.getByRole('button',{name:'Provider and model'});
+  await menu.click();
+  await page.getByRole('menuitem',{name:'Codex',exact:true}).click();
+  const select=chat.locator('.model-picker select');
+  await expect(select).toContainText('Earlier');
+  await menu.click();
+  await page.getByRole('menuitem',{name:'Model: Earlier'}).click();
+  await expect(select).toHaveValue('gpt-6.2-astra');
+  await page.evaluate(()=>{
+    (window as any).testProviders[1].models.pop();
+    window.dispatchEvent(new Event('pocket-code-providers'));
+  });
+  await expect(select).toHaveValue('');
+  await expect(select.locator('option[value="gpt-6.2-astra"]')).toHaveCount(0);
+  const input=chat.getByRole('textbox').first();
+  await input.fill('Review the sample');
+  await input.press('Enter');
+  await expect.poll(()=>page.evaluate(()=>(window as any).desktopCalls.find((c:any)=>c.endpoint==='/jobs'&&c.action==='write')?.data))
+    .toMatchObject({provider:'codex',model:'current',reasoningEffort:'high'});
+});
+
 test('a point chat restores its own draft after collapse and sends the attached card snapshot',async({page})=>{
   await openBoard(page);
   await page.locator('.react-flow__pane').click({button:'right',position:{x:420,y:150}});

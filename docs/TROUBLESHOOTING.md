@@ -30,7 +30,7 @@ For restricted access, launch from PowerShell with `powershell -NoProfile -Execu
 | Codex rejected request / -32600 | Read the accompanying message. The code alone does not identify the cause. Check versions and whether Desktop owns the conversation; preserve the draft and retry after resolving the reported problem. |
 | Old chat is readable but cannot accept a message | Release its Desktop writer, or check whether its folder is outside allowed roots. |
 | Some chats are absent | Check the selected provider and local account, wait for refresh, and confirm the conversation is a supported local history. Cloud-only and remote Copilot sessions are not imported. |
-| A second chat will not start | Same/overlapping project folders are blocked. Use another project or a separately created worktree. Each provider has a three-running-job limit. |
+| Another chat will not start | Check whether the same chat is still running or open for writing in another client. Pocket Code places no concurrency cap on separate Codex chats. Claude, Copilot and Gemini each allow three active jobs. Task runs also check for overlapping project folders. |
 | Stop was pressed but the PC is disconnected | The phone cannot guarantee interruption without reaching the host. Reconnect and inspect the task before starting conflicting work. |
 | A limit is shown as unavailable | The account/runtime may not expose it, or the read failed. This is not a claim that usage is zero. |
 | Windows error 1058 during tool execution | Preserve the full provider error and check the Windows service/runtime it names. The number alone does not justify enabling arbitrary services or changing security settings. |

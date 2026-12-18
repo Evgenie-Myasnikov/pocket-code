@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased (2026-12-18)
+
+### Features
+
+- Codex chats can run concurrently without a Pocket Code limit. In `server/codex.ts`, only completed jobs count toward result retention. A second active turn in the same chat remains blocked.
+  - The Codex picker hides Legacy models, GPT-6.2-Astra and GPT-6.0 variants. Board chats reset obsolete selections to the provider default. Saved runs still validate effort against the provider catalog (`server/codex-models.ts`, `src/App.tsx`, `src/BoardPointChats.tsx`).
+  - Verified with 87 targeted tests, TypeScript, documentation checks, 101 concurrent synthetic chats, eight simultaneous API jobs and a metadata-only Codex catalog read. Edge passed 15 of 17 scenarios. Both 320px control-size failures reproduced on the unchanged 0.29.20 source.
+  - Live parallel generation and installed-device checks remain open.
+
 ## [0.29.20](https://github.com/Evgenie-Myasnikov/pocket-code/compare/v0.29.19...v0.29.20) (2026-12-06)
 
 Published [0.29.20](https://github.com/Evgenie-Myasnikov/pocket-code/releases/tag/v0.29.20) from [feature/strata-like-ui](https://github.com/Evgenie-Myasnikov/pocket-code/tree/feature/strata-like-ui) at [483ec8c](https://github.com/Evgenie-Myasnikov/pocket-code/commit/483ec8ccf62182b204015f0c2e4278ba9ae1f92e). Verified all four published asset digests and APK signer continuity with 0.29.19.

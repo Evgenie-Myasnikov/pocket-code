@@ -85,7 +85,7 @@ Send with the arrow or **Ctrl+Enter / Cmd+Enter**. A running chat accepts clarif
 
 **Unreleased composer update:** the shared input grows with a multiline prompt up to a bounded height. Attachments, model/effort controls and compact send/stop buttons stay within the same surface. Fresh response characters softly fade into view; already loaded history and code blocks remain still. No artificial typing queue delays the response. The operating system's reduced-motion setting disables the effect.
 
-Only one writer may work in an overlapping project folder. Up to three Pocket Code jobs per provider can run in separate non-overlapping folders. For independent chats, choose separate worktrees. Markdown task chains in a Git project create their own worktrees for successive steps and offer a cumulative diff for one manual merge.
+Pocket Code sets no limit on how many different Codex chats can run at once. Each chat can have one active turn. Claude, Copilot and Gemini each allow up to three simultaneous jobs. Use separate Git worktrees when chats might edit the same files. Markdown task chains in a Git project create their own worktrees for successive steps and offer a cumulative diff for one manual merge.
 
 When the provider streams a file write, the chat shows the file name, received byte and line counts, and the most recent lines. Open the file row to inspect the code or diff. A failed command stays visible in the transcript and expands to show the command and its output.
 
