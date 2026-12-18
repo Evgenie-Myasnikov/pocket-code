@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased (2026-12-18)
+## [0.29.22](https://github.com/Evgenie-Myasnikov/pocket-code/compare/v0.29.21...v0.29.22) (2026-12-18)
+
+Published [0.29.22](https://github.com/Evgenie-Myasnikov/pocket-code/releases/tag/v0.29.22) from [feature/strata-like-ui](https://github.com/Evgenie-Myasnikov/pocket-code/tree/feature/strata-like-ui) at [d0b0e34](https://github.com/Evgenie-Myasnikov/pocket-code/commit/d0b0e34798b97f294318d65f76a192827448bc21). Verified the release tag, unpacked Windows, host and Android packages, all four published SHA-256 digests and APK signer continuity with 0.29.21 (Android versionCode 177).
 
 ### Features
 
